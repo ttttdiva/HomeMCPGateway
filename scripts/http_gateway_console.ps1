@@ -27,7 +27,14 @@ function Invoke-HomeMcpHttpConsole {
     Write-Host " Request paths, headers, and credentials are not displayed."
     Write-Host "=========================================================="
 
-    & $Python $Supervisor --label $Label --port "$Port" --python $Python --entry $Entry `
+    $PublicArgs = @()
+    $PublicService = switch ($Label) {
+        'Muse MCP' { 'muse' }
+        'Claude Code MCP' { 'claude' }
+        'Gemini MCP' { 'gemini' }
+    }
+    if ($PublicService) { $PublicArgs = @('--public-service', $PublicService) }
+    & $Python $Supervisor @PublicArgs --label $Label --port "$Port" --python $Python --entry $Entry `
         --log $Log --stderr-log $ErrorLog --heartbeat-seconds "$HeartbeatSeconds" -- @ServerArguments
     $ExitCode = $LASTEXITCODE
     if ($ExitCode -ne 0) {

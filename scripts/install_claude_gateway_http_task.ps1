@@ -64,7 +64,9 @@ if ($PidBefore) {
 }
 
 $argsLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -StateRoot "{1}"' -f $Launcher, $StateRoot
-$Action = New-ScheduledTaskAction -Execute $PowerShell -Argument $argsLine -WorkingDirectory $Root
+$Cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$CmdArguments = '/d /s /c ""{0}" {1}"' -f $PowerShell, $argsLine
+$Action = New-ScheduledTaskAction -Execute $Cmd -Argument $CmdArguments -WorkingDirectory $Root
 # Startup trigger makes the task boot-aware. Interactive user context is
 # essential for actual Windows desktop control; logon is the guaranteed fallback.
 $Triggers = @(
@@ -87,7 +89,7 @@ try {
 }
 Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
 Write-Output ("Startup trigger installed: " + $BootTriggerInstalled)
-for ($i = 0; $i -lt 40; $i++) {
+for ($i = 0; $i -lt 240; $i++) {
     if (Get-ClaudeMcpListenerPid) {
         Write-Output 'Claude MCP server is listening on 127.0.0.1:8766.'
         Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName, State

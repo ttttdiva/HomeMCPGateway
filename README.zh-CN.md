@@ -59,25 +59,17 @@ Set-Location HomeMCPGateway
 
 临时手动连接用 `.\scripts\connect_tunnel.ps1`，重启用 `Restart-Gateway.bat`。
 
-## Claude Code（云端）/ claude.ai
+## Gemini / Muse / Claude Code（云端）
 
-在本地 `127.0.0.1:8766` 运行 HTTP MCP 服务器，并通过自己的 HTTPS 路径（如 Cloudflare Tunnel）公开。
-
-```powershell
-.\scripts\install_claude_gateway_http_task.ps1   # 任务“80_HomeMCPGateway - Claude Code”
-```
-
-首次运行会在 `.local/claude-code-mcp/secrets/` 中生成秘密 URL 路径和 Bearer 令牌。配置将 `/claude-mcp/<path-secret>/mcp` 转发到 8766 的 ingress，然后在 Claude 的 **Customize > Connectors > Custom** 中登记 `connector.txt` 里的 URL 和 `Authorization: Bearer ...` 头。详见 [Claude Code 连接](docs/claude-code-remote-mcp.md)。
-
-## Muse
-
-直接把 Gateway 作为 Muse 的自定义连接器。它运行在本地 `127.0.0.1:8765`，通过 HTTPS 路径公开。
+无需其他基础设施仓库。只选择需要的服务：
 
 ```powershell
-.\scripts\install_muse_gateway_http_task.ps1   # 任务“80_HomeMCPGateway - Muse”
+.\scripts\setup_remote_http.ps1 -Services gemini,muse,claude
 ```
 
-需要事先在 `.local/muse-grok-native/mcp/secrets/` 中准备 `path.secret` / `token.secret`。针对 Muse 的凭据代理，还提供仅用 Bearer 令牌认证的 `/muse-bearer/mcp`。详见 [Muse 连接](docs/muse-full-gateway.md)。
+如已有 HTTPS / DDNS 地址，指定 `-DdnsHost mcp.example.com` 或 `-PublicOrigin https://mcp.example.com`。未设置时，cloudflared 自动创建 Quick Tunnel URL（重启时会变化）。也支持独立的 named tunnel。脚本初始化凭据、安装计划任务并检查连通性。
+
+**请 AI 代理按照 [通用安装指南](docs/remote-http-setup.ja.md#english-quick-start) 操作。** 另见 [Gemini Tasks](docs/gemini-tasks-mcp.ja.md)、[Claude](docs/claude-code-remote-mcp.md)、[Muse](docs/muse-full-gateway.md)。
 
 ## 计划任务
 
@@ -86,6 +78,7 @@ Set-Location HomeMCPGateway
 | `80_HomeMCPGateway - ChatGPT` | ChatGPT | tunnel-client |
 | `80_HomeMCPGateway - Claude Code` | Claude Code / claude.ai | `127.0.0.1:8766` |
 | `80_HomeMCPGateway - Muse` | Muse | `127.0.0.1:8765` |
+| `80_HomeMCPGateway - Gemini` | Gemini Tasks | `127.0.0.1:8767` |
 
 修改代码或 `.env` 后，用 `Stop-ScheduledTask` → `Start-ScheduledTask` 重启相应任务，然后在 AI 端刷新工具列表。
 

@@ -1,46 +1,20 @@
-# Claude Code (cloud) — Home MCP Gateway
+# Claude Code (cloud) / claude.ai — Home MCP Gateway
 
-## Architecture
-- One existing Cloudflare Tunnel: `aoitalk-home`. **Do not create another Tunnel or cloudflared service.**
-- Cloudflare ingress: `nk-h01.f5.si` `^/claude-mcp/[0-9a-f]{64}/mcp$` to `http://127.0.0.1:8766`.
-- Windows task: `80_HomeMCPGateway - Claude Code`.
-- Server: `scripts/gateway_muse_http.py --prefix /claude-mcp`, using the same unrestricted `home_mcp_gateway.server` registry as ChatGPT/Muse. Do not copy tools.
-- Separate credential files for Claude: `.local/claude-code-mcp/secrets/path.secret`, `token.secret`.
-- Claude connector input: `.local/claude-code-mcp/secrets/connector.txt`, **never print or commit**. The directory is Windows-user-owner-only. The file includes the HTTPS URL and a Bearer token.
-- Muse `8765` and OpenAI Secure MCP Tunnel stay untouched. No shared credentials.
-
-## Start / install
-From the primary repository checkout:
+Run the common setup and then install the selected remote HTTP connector:
 
 ```powershell
-.\scripts\install_claude_gateway_http_task.ps1
+.\scripts\setup_remote_http.ps1 -Services claude
 ```
 
-This creates owner-only credentials if absent, starts the task, and enables auto-restart. **When run in elevated PowerShell**, it installs both boot and user-logon triggers. **When run without elevation**, Windows denies the boot trigger; the installer falls back to a user-logon trigger. On this machine the logon trigger is currently installed and running. To add the boot trigger, re-run the same installer once as administrator.
+See [Remote HTTP setup](remote-http-setup.ja.md) for using an existing DDNS/HTTPS origin, a dedicated named Cloudflare Tunnel, or an automatically allocated Quick Tunnel. No additional repository is required. The local listener is 127.0.0.1:8766 and the existing full Gateway tool registry is reused.
 
-**Windows desktop limitation:** The task uses the user's interactive token (not SYSTEM) to preserve access to their actual desktop. The startup trigger may not launch a process before the user signs in. The logon trigger guarantees startup when the user signs in. For true pre-logon service operation, a separate noninteractive service architecture would be needed, and it would not control the logged-in desktop.
+The setup initializes separate credentials in `.local/claude-code-mcp/secrets/` and writes the current URL and Bearer header to the private `connector.txt` file. In Claude Desktop or claude.ai, open Customize > Connectors > Custom > Web, enter that URL, choose No sign in, and set the Authorization header from that file. Activate the connector and verify the tool list and a read-only tool call. Do not paste credentials in chat.
 
-## Claude connector setup (manual user step)
-1. Open **Claude Desktop > Customize > Connectors** (or claude.ai).
-2. Add **Custom > Web** connector, name: **Home MCP Gateway (Claude)**.
-3. Copy the **URL** from `secrets/connector.txt` on the local PC.
-4. Choose **No sign in**. Under **Request headers**, enter **Authorization** and the **Bearer ...** value from the same file.
-5. Activate the connector in Claude/Claude Code cloud and verify the MCP tool list. Claude desktop local-extension settings are **not** the same as the cloud remote connector.
-6. Keep the file and credentials private. The remote connector grants unrestricted operations on the signed-in user's PC.
+The scheduled task `80_HomeMCPGateway - Claude Code` starts in the interactive Windows user session. A named or existing stable HTTPS origin preserves the connector URL across restarts; Quick Tunnel URLs rotate.
 
-Anthropic documentation: https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
-
-## Operations and rollback
 ```powershell
+.\.venv\Scripts\python.exe scripts/probe_remote_http.py --services claude
 Get-ScheduledTask -TaskName '80_HomeMCPGateway - Claude Code'
-Stop-ScheduledTask -TaskName '80_HomeMCPGateway - Claude Code'
-Start-ScheduledTask -TaskName '80_HomeMCPGateway - Claude Code'
 ```
 
-The local listener is **only** 127.0.0.1:8766. HTTP requests require both the exact private path and correct `Authorization: Bearer` header; the authentication token and path secret are never emitted in access logs. Audit records contain only tool name, UTC timestamp, and success/failure.
-
-The Cloudflare rule belongs to repo `85_CaddyGateway` (see `scripts/Manage-ClaudeMcpIngress.mjs`). Remove that specific rule using its rollback action with version verification; do not delete `aoitalk-home`, stop cloudflared, or alter Muse or portal ingress.
-
-Local files:
-- `.local/claude-code-mcp/claude-gateway-server.log`
-- `.local/claude-code-mcp/claude-gateway-audit.jsonl`
+The endpoint requires the private path plus Bearer token. Other AI services retain independent credentials. Existing tools and permissions are unchanged.

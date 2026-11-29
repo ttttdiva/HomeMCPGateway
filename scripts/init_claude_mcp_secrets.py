@@ -12,8 +12,7 @@ import secrets
 from gateway_muse_http import _read_secret_file
 
 
-PUBLIC_ORIGIN = "https://nk-h01.f5.si"
-PREFIX = "/claude-mcp"
+from remote_http_config import connector_url, resolve_origin
 
 
 def _owner_only_acl(path: Path, *, directory: bool) -> None:
@@ -55,7 +54,7 @@ def _write_new_private_file(path: Path, contents: str) -> None:
     _owner_only_acl(path, directory=False)
 
 
-def initialize(state: Path) -> Path:
+def initialize(state: Path, public_origin: str | None = None, service: str = "claude") -> Path:
     if not state.is_absolute():
         raise ValueError("state directory must be an absolute path")
     state.mkdir(parents=True, exist_ok=True)
@@ -80,11 +79,16 @@ def initialize(state: Path) -> Path:
     # before accessing any credentials.
     url_path = _read_secret_file(directory / "path.secret")
     bearer = _read_secret_file(directory / "token.secret", token=True)
-    url = f"{PUBLIC_ORIGIN}{PREFIX}/{url_path}/mcp"
+    origin = resolve_origin(public_origin)
     handoff = directory / "connector.txt"
+    if not origin:
+        # Quick Tunnel obtains its hostname at startup; defer the handoff.
+        return directory
+    url = connector_url(service, origin, url_path)
+    label = "Muse" if service == "muse" else "Claude"
     text = (
-        "Claude Remote MCP Connector - Home MCP Gateway\n"
-        "Connector name: Home MCP Gateway (Claude)\n"
+        f"{label} Remote MCP Connector - Home MCP Gateway\n"
+        f"Connector name: Home MCP Gateway ({label})\n"
         f"URL: {url}\n"
         "Authentication setting: No sign in\n"
         "Request header name: Authorization\n"
@@ -106,9 +110,14 @@ def initialize(state: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-root", type=Path, required=True)
+    parser.add_argument("--public-origin")
+    parser.add_argument("--service", choices=["muse", "claude"], default="claude")
     args = parser.parse_args()
-    handoff = initialize(args.state_root)
-    print(f"Private connector instructions created at: {handoff}")
+    handoff = initialize(args.state_root, args.public_origin, args.service)
+    if handoff.is_dir():
+        print(f"Credentials initialized at: {handoff}; connector URL will be written after Quick Tunnel allocation.")
+    else:
+        print(f"Private connector instructions created at: {handoff}")
     print("Credentials are not displayed.")
 
 

@@ -17,6 +17,10 @@ $User = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $LegacyLauncher = [IO.Path]::GetFullPath((Join-Path $StateRoot 'Start-MuseMcp.ps1'))
 $LegacyEntry = [IO.Path]::GetFullPath((Join-Path $StateRoot 'review_mcp.py'))
 
+# Fresh installations must not depend on an existing Muse state directory.
+& $Python (Join-Path $PSScriptRoot 'init_claude_mcp_secrets.py') --state-root $StateRoot --service muse
+if ($LASTEXITCODE -ne 0) { throw 'Muse MCP credential initialization failed.' }
+
 foreach ($RequiredPath in @($Python, $Entry, (Join-Path $SecretsRoot 'path.secret'), (Join-Path $SecretsRoot 'token.secret'))) {
     if (-not (Test-Path -LiteralPath $RequiredPath -PathType Leaf)) {
         throw 'Muse Gateway task prerequisite is missing.'
@@ -85,7 +89,9 @@ if ($OldListenerPid) {
 }
 
 $Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -StateRoot "{1}"' -f $Launcher, $StateRoot
-$Action = New-ScheduledTaskAction -Execute $PowerShell -Argument $Arguments -WorkingDirectory $Root
+$Cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$CmdArguments = '/d /s /c ""{0}" {1}"' -f $PowerShell, $Arguments
+$Action = New-ScheduledTaskAction -Execute $Cmd -Argument $CmdArguments -WorkingDirectory $Root
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
 $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
 $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -94,7 +100,7 @@ $Description = 'Start the authenticated full Home MCP Gateway HTTP endpoint at u
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description $Description -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 $Ready = $false
-for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+for ($Attempt = 0; $Attempt -lt 240; $Attempt++) {
     if (Get-MuseGatewayListenerPid) { $Ready = $true; break }
     Start-Sleep -Milliseconds 500
 }

@@ -59,25 +59,17 @@ Uses OpenAI Secure MCP Tunnel (requires a workspace with Developer mode).
 
 For a one-off manual connection use `.\scripts\connect_tunnel.ps1`; to restart use `Restart-Gateway.bat`.
 
-## Claude Code (cloud) / claude.ai
+## Gemini / Muse / Claude Code (cloud)
 
-Runs an HTTP MCP server on local `127.0.0.1:8766`, exposed through your own HTTPS route (e.g. Cloudflare Tunnel).
-
-```powershell
-.\scripts\install_claude_gateway_http_task.ps1   # task "80_HomeMCPGateway - Claude Code"
-```
-
-On first run, a secret URL path and Bearer token are generated in `.local/claude-code-mcp/secrets/`. Add an ingress that forwards `/claude-mcp/<path-secret>/mcp` to port 8766, then register the URL from `connector.txt` and the `Authorization: Bearer ...` header under Claude **Customize > Connectors > Custom**. See [Claude Code connection](docs/claude-code-remote-mcp.md).
-
-## Muse
-
-Give Muse the Gateway directly as a custom connector. It runs on local `127.0.0.1:8765`, exposed through an HTTPS route.
+No separate infrastructure repository is required. Select only the services you want:
 
 ```powershell
-.\scripts\install_muse_gateway_http_task.ps1   # task "80_HomeMCPGateway - Muse"
+.\scripts\setup_remote_http.ps1 -Services gemini,muse,claude
 ```
 
-`path.secret` / `token.secret` must already exist in `.local/muse-grok-native/mcp/secrets/`. For Muse's credential proxy, a Bearer-token-only endpoint `/muse-bearer/mcp` is also available. See [Muse connection](docs/muse-full-gateway.md).
+Use `-DdnsHost mcp.example.com` or `-PublicOrigin https://mcp.example.com` for an existing HTTPS origin. Otherwise cloudflared allocates Quick Tunnel URLs (which change on restart). Dedicated locally managed named tunnels are supported too. Setup initializes credentials, installs scheduled tasks, and checks connectivity.
+
+**For agent-assisted installation, follow the [remote HTTP setup guide](docs/remote-http-setup.ja.md#english-quick-start).** Gemini manual OAuth registration has a dedicated script. See [Gemini Tasks](docs/gemini-tasks-mcp.ja.md), [Claude](docs/claude-code-remote-mcp.md), and [Muse](docs/muse-full-gateway.md).
 
 ## Scheduled tasks
 
@@ -86,6 +78,7 @@ Give Muse the Gateway directly as a custom connector. It runs on local `127.0.0.
 | `80_HomeMCPGateway - ChatGPT` | ChatGPT | tunnel-client |
 | `80_HomeMCPGateway - Claude Code` | Claude Code / claude.ai | `127.0.0.1:8766` |
 | `80_HomeMCPGateway - Muse` | Muse | `127.0.0.1:8765` |
+| `80_HomeMCPGateway - Gemini` | Gemini Tasks | `127.0.0.1:8767` |
 
 After changing code or `.env`, restart the relevant task with `Stop-ScheduledTask` → `Start-ScheduledTask`, then refresh the tool list on the AI side.
 
