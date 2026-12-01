@@ -4,7 +4,7 @@
 
 **クラウドの AI（ChatGPT / Claude Code・claude.ai / Muse / Gemini）から、Windows ワークスペースを MCP ツールとして操作するためのトンネル MCP サーバーです。**（自宅の PC を操作する用途にも使えます）
 
-PC 側では同じ Gateway（92 ツール）を動かし、各 AI サービスにはそれぞれのコネクタ（プラグイン）として登録します。受信ポートを開ける必要はありません。
+PC 側では同じ Gateway（93 ツール）を動かし、各 AI サービスにはそれぞれのコネクタ（プラグイン）として登録します。受信ポートを開ける必要はありません。
 
 ```text
 ChatGPT        ── OpenAI Secure MCP Tunnel ──┐
@@ -28,6 +28,7 @@ Muse           ── HTTPS (Cloudflare Tunnel 等) ─┘    デスクトップ
 | ブラウザ | Playwright 操作、ログイン済み Edge へのアタッチ（[ガイド](docs/browser-edge-attach.ja.md)） |
 | デスクトップ | スクリーンショット、画面観測とクリック・入力などの Computer Use（[詳細](docs/computer-use.ja.md)） |
 | ネットワーク | HTTP リクエスト、ダウンロード、ポート / HTTP の起動待ち |
+| X 投稿 | 認証不要の公開ポスト・長文・記事・スレッド・画像・動画/GIF URL の取得（[詳細](docs/x-post-fetch.ja.md)） |
 | Android | ADB 経由のタップ、入力、スクリーンショット、アプリ管理 |
 
 ## 共通の準備

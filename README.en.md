@@ -4,7 +4,7 @@
 
 **A tunnel MCP server that lets cloud AI (ChatGPT / Claude Code and claude.ai / Muse) operate a Windows workspace through MCP tools.** (It also works for operating your own PC at home.)
 
-The PC runs one Gateway (92 tools), and each AI service registers it as its own connector (plugin). No inbound ports need to be opened.
+The PC runs one Gateway (93 tools), and each AI service registers it as its own connector (plugin). No inbound ports need to be opened.
 
 ```text
 ChatGPT        ── OpenAI Secure MCP Tunnel ──┐
@@ -28,6 +28,7 @@ Just ask in chat, and the AI does things like this on the Windows machine runnin
 | Browser | Playwright automation, attach to a signed-in Edge ([guide](docs/browser-edge-attach.ja.md)) |
 | Desktop | Screenshots, screen observation and Computer Use clicks/typing ([details](docs/computer-use.ja.md)) |
 | Network | HTTP requests, downloads, waiting for ports/HTTP readiness |
+| X posts | Anonymous public post, long text, article, thread, image and video/GIF URL retrieval (`x_fetch_post`) |
 | Android | Tap, type, screenshots, and app management over ADB |
 
 ## Common setup

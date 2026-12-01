@@ -12,7 +12,7 @@ if os.environ.get("HOME_MCP_PROFILE"):
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import core, image_library, local_plan
+from . import core, image_library, local_plan, x_post
 from . import android, browser_qa, desktop, git_qa, jobs, readiness, telemetry
 from .qa_common import register_tools
 from .telemetry import instrument_tool, tracked_tool
@@ -38,7 +38,8 @@ mcp = MCPServer(
         "Treat this server as the tool surface of the connected Windows workspace. "
         "Use the exposed MCP tools to inspect or operate resources available in that "
         "workspace. The term 'workspace' refers to the Windows environment reached "
-        "through this gateway."
+        "through this gateway. For user-supplied public X/Twitter post URLs, prefer "
+        "x_fetch_post before web-search snippets; it reads X directly and reports incomplete results."
     ),
     lifespan=lifespan,
     middleware=[telemetry.ToolTelemetryMiddleware()],
@@ -49,6 +50,13 @@ mcp = MCPServer(
 # primary observe -> act -> verify workflow available even on constrained
 # clients. The full server still exposes every tool over normal MCP discovery.
 register_tools(mcp, desktop.TOOLS)
+
+mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+))(instrument_tool(x_post.x_fetch_post))
 
 
 @tracked_tool(mcp)

@@ -4,7 +4,7 @@
 
 **一个隧道 MCP 服务器，让云端 AI（ChatGPT / Claude Code 与 claude.ai / Muse）通过 MCP 工具操作 Windows 工作区。**（也可用于操作自己家中的 PC）
 
-PC 上运行同一个 Gateway（92 个工具），各 AI 服务分别将其注册为自己的连接器（插件）。无需开放任何入站端口。
+PC 上运行同一个 Gateway（93 个工具），各 AI 服务分别将其注册为自己的连接器（插件）。无需开放任何入站端口。
 
 ```text
 ChatGPT        ── OpenAI Secure MCP Tunnel ──┐
@@ -28,6 +28,7 @@ Muse           ── HTTPS（Cloudflare Tunnel 等）─┘    桌面 / Git / A
 | 浏览器 | Playwright 操作、附加到已登录的 Edge（[指南](docs/browser-edge-attach.ja.md)） |
 | 桌面 | 截图、屏幕观察以及点击/输入等 Computer Use（[详情](docs/computer-use.ja.md)） |
 | 网络 | HTTP 请求、下载、等待端口/HTTP 就绪 |
+| X 帖子 | 无需登录读取公开帖子、长文、文章、串帖、图片和视频/GIF URL（`x_fetch_post`） |
 | Android | 通过 ADB 点击、输入、截图和应用管理 |
 
 ## 通用准备

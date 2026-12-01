@@ -18,7 +18,7 @@ from qa_test_support import local_server
 
 
 FULL_MCP_BASELINE = {
-    "desktop_observe", "desktop_act", "desktop_hold_keys", "system_info", "get_environment", "set_environment", "local_read_plan",
+    "desktop_observe", "desktop_act", "desktop_hold_keys", "x_fetch_post", "system_info", "get_environment", "set_environment", "local_read_plan",
     "list_directory", "glob_paths", "search_text", "path_info", "read_text", "write_text",
     "append_text", "read_file_base64", "write_file_base64", "make_directory", "copy_path",
     "move_path", "delete_path", "hash_file", "run_command", "run_powershell", "run_python",
@@ -69,6 +69,11 @@ class StdioTests(unittest.TestCase):
                             self.assertFalse({"list_monitors", "screenshot_image", "list_windows", "capture_window"} & names)
                             self.assertIn("run_python", names)
                             self.assertIn("read_text", names)
+                            x_tool = next(t for t in listing.tools if t.name == "x_fetch_post")
+                            self.assertTrue(x_tool.annotations.read_only_hint)
+                            invalid = await session.call_tool("x_fetch_post", {"url": "https://example.org/status/123"})
+                            self.assertFalse(invalid.is_error)
+                            self.assertEqual(invalid.structured_content["status"], "invalid_input")
                             plan_path = Path(cwd) / "plan.txt"
                             plan_path.write_text("stdio plan marker\n", encoding="utf-8")
                             batch = await session.call_tool("local_read_plan", {
