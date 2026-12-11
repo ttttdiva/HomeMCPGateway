@@ -15,6 +15,7 @@ from home_mcp_gateway.job_environment import (
     _qualified_path_entry,
     _shell_file_status,
     apply_codex_temp_default,
+    apply_claude_temp_default,
     apply_codex_windowsapps_policy,
     build_job_environment,
     is_direct_official_codex_command,
@@ -46,7 +47,7 @@ def test_codex_temp_default_leaves_other_jobs_and_owns_nonrepo_temp(tmp_path, mo
     monkeypatch.setattr(Path, "exists", lambda path: False if path.name == ".git" else original_exists(path))
     child = {"TEMP": "shared"}
     assert apply_codex_temp_default(["other.exe"], str(tmp_path), "job", {}, child) == {}
-    assert apply_codex_temp_default("codex exec", str(tmp_path), "job", {}, child) == {}
+    assert apply_codex_temp_default("codex exec & echo done", str(tmp_path), "job", {}, child) == {}
     result = apply_codex_temp_default(["node.exe", "x/node_modules/@openai/codex/bin/codex.js"], str(tmp_path), "job", {}, child)
     target = gateway_root / ".runtime" / "codex-job-temp" / "job"
     assert result == {"codex_temp_default": str(target)}
@@ -75,6 +76,154 @@ def test_codex_temp_default_falls_back_when_repository_temp_is_not_writable(tmp_
     assert result == {"codex_temp_default": str(target)}
     assert all(child[key] == str(target) for key in ("TEMP", "TMP", "TMPDIR"))
     assert target.is_dir()
+
+
+@pytest.mark.parametrize("command", [
+    ["codex", "exec"],
+    ["codex.cmd", "exec"],
+    ["C:/profile/npm/codex.cmd", "exec"],
+    'codex exec "question?"',
+])
+def test_codex_common_launch_forms_get_temp_defaults(tmp_path, command):
+    (tmp_path / ".git").mkdir()
+    child = {"APPDATA": "C:/profile", "Temp": "ambient", "TMP": "explicit"}
+    metadata = apply_codex_temp_default(command, str(tmp_path), "codex-job", {"tmp": "explicit"}, child)
+    target = tmp_path / ".runtime" / "codex-job-temp" / "codex-job"
+    assert metadata == {"codex_temp_default": str(target)}
+    assert child == {"APPDATA": "C:/profile", "TEMP": str(target), "TMP": "explicit", "TMPDIR": str(target)}
+
+
+@pytest.mark.parametrize("command", [
+    ["claude", "-p", "question"],
+    ["C:/profile/.local/bin/claude.exe", "-p", "question"],
+    '"C:/Program Files/Claude/claude.exe" -p "question?"',
+])
+def test_claude_temp_defaults_preserve_explicit_and_unrelated_env(tmp_path, command):
+    (tmp_path / ".git").mkdir()
+    child = {"Temp": "explicit-outside", "tmp": "ambient", "PATH": "original"}
+    metadata = apply_claude_temp_default(command, str(tmp_path), "claude-job", {"temp": "explicit-outside"}, child)
+    target = tmp_path / ".runtime" / "claude-job-temp" / "claude-job"
+    assert metadata == {"claude_temp_default": str(target)}
+    assert child == {"Temp": "explicit-outside", "TMP": str(target), "TMPDIR": str(target), "PATH": "original"}
+    assert target.is_dir()
+
+
+@pytest.mark.parametrize("command", [["python", "claude.py"], "claude -p x & echo y", ["other.exe"]])
+def test_unrecognized_claude_commands_are_unchanged(tmp_path, command):
+    child = {"TEMP": "ambient"}
+    assert apply_claude_temp_default(command, str(tmp_path), "job", {}, child) == {}
+    assert child == {"TEMP": "ambient"}
+    assert not (tmp_path / ".runtime").exists()
+
+
+@pytest.mark.parametrize("apply,command", [
+    (apply_codex_temp_default, ["codex", "exec"]),
+    (apply_claude_temp_default, ["claude", "-p", "question"]),
+])
+def test_all_explicit_temp_values_create_no_directory(tmp_path, apply, command):
+    child = {"Temp": "one", "tmp": "two", "tmpdir": "three"}
+    original = child.copy()
+    assert apply(command, str(tmp_path), "job", original, child) == {}
+    assert child == original
+    assert not (tmp_path / ".runtime").exists()
+
+
+def test_claude_nonrepo_uses_existing_gateway_fallback(tmp_path, monkeypatch):
+    import home_mcp_gateway.job_environment as environment
+    root = tmp_path / "gateway"
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(environment, "_GATEWAY_REPO_ROOT", root)
+    original_exists = environment.Path.exists
+    monkeypatch.setattr(environment.Path, "exists",
+                        lambda path: False if path.name == ".git" else original_exists(path))
+    child = {}
+    metadata = apply_claude_temp_default(["claude"], str(work), "job", {}, child)
+    target = root / ".runtime" / "claude-job-temp" / "job"
+    assert metadata == {"claude_temp_default": str(target)}
+    assert target.is_dir()
+    assert not (work / ".runtime").is_dir()
+
+
+def test_redirected_automatic_temp_uses_gateway_without_touching_external_path(tmp_path, monkeypatch):
+    from pathlib import Path
+    import home_mcp_gateway.job_environment as environment
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    gateway = tmp_path / "gateway"
+    external = tmp_path / "outside"
+    monkeypatch.setattr(environment, "_GATEWAY_REPO_ROOT", gateway)
+    original_resolve = Path.resolve
+    candidate = repo / ".runtime" / "claude-job-temp" / "job"
+    def resolve(path, *args, **kwargs):
+        if path == candidate:
+            return external / "job"
+        return original_resolve(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    child = {}
+    result = apply_claude_temp_default(["claude"], str(repo), "job", {}, child)
+    target = gateway / ".runtime" / "claude-job-temp" / "job"
+    assert result == {"claude_temp_default": str(target)}
+    assert target.is_dir()
+    assert not candidate.exists()
+    assert not external.exists()
+
+
+def test_policy_rejection_precedes_temp_allocation(tmp_path, monkeypatch):
+    import home_mcp_gateway.jobs as jobs
+    (tmp_path / ".git").mkdir()
+    def rejected(*args):
+        raise CodexWindowsAppsPolicyError("existing policy rejection")
+    monkeypatch.setattr(jobs, "apply_codex_windowsapps_policy", rejected)
+    result = jobs.job_start(["codex", "exec"], cwd=str(tmp_path), runtime_dir=str(tmp_path / "runtime"))
+    assert result["error"] == "existing policy rejection"
+    assert not (tmp_path / ".runtime").exists()
+    assert not (tmp_path / "runtime").exists()
+
+
+def test_temp_default_is_not_a_new_job_launch_gate(tmp_path, monkeypatch):
+    import home_mcp_gateway.jobs as jobs
+    from home_mcp_gateway import windows_job_launch
+    (tmp_path / ".git").mkdir()
+    def unavailable(*args):
+        raise OSError("test destination unavailable")
+    monkeypatch.setattr(jobs, "apply_claude_temp_default", unavailable)
+    monkeypatch.setattr(jobs, "apply_codex_windowsapps_policy", lambda *a: {})
+    # Simulate successful launch without running a provider or consuming quota.
+    def launched(directory, env, metadata):
+        metadata.update(status="exited", exit_code=0)
+        jobs._save(directory / "metadata.json", metadata)
+    if jobs.os.name != "nt":
+        pytest.skip("Windows launch handoff test")
+    monkeypatch.setattr(windows_job_launch, "launch", launched)
+    result = jobs.job_start(["claude", "-p", "synthetic"], cwd=str(tmp_path),
+                            runtime_dir=str(tmp_path / "runtime"))
+    assert result["status"] == "exited"
+    assert "owned_temp_unavailable" in result["agent_temp_default_warning"]
+    assert "claude_temp_default" not in result
+
+
+def test_keyed_replay_does_not_prepare_temp_again(tmp_path, monkeypatch):
+    import home_mcp_gateway.jobs as jobs
+    from home_mcp_gateway import windows_job_launch
+    if jobs.os.name != "nt":
+        pytest.skip("Windows launch handoff test")
+    (tmp_path / ".git").mkdir()
+    def launched(directory, env, metadata):
+        metadata.update(status="exited", exit_code=0)
+        jobs._save(directory / "metadata.json", metadata)
+    monkeypatch.setattr(windows_job_launch, "launch", launched)
+    args = dict(cwd=str(tmp_path), runtime_dir=str(tmp_path / "runtime"), idempotency_key="temp-replay")
+    command = ["claude", "-p", "synthetic"]
+    first = jobs.job_start(command, **args)
+    assert first["status"] == "exited"
+    target = tmp_path / ".runtime" / "claude-job-temp" / first["job_id"]
+    assert target.is_dir()
+    target.rmdir()
+    second = jobs.job_start(command, **args)
+    assert second["job_id"] == first["job_id"]
+    assert not target.exists()
 
 
 def test_full_parent_environment_is_inherited_including_credentials_and_tool_settings():
@@ -566,16 +715,16 @@ def test_non_codex_and_non_windows_do_not_modify_path_keys():
 def test_app_server_job_forwards_policy_failure_before_launch():
     # The transport validators are stubbed solely to isolate forwarding; the
     # policy error is deliberately propagated and no process is launched.
-    from home_mcp_gateway import jobs, work_dispatcher_codex
+    from home_mcp_gateway import jobs, codex_job
     key, fingerprint = 'test-app-server', 'a' * 64
     binding = {'db_path': 'offline', 'manifest_id': 'm', 'manifest_digest': fingerprint,
                'root_source_id': 'root', 'root_epoch': 1, 'generation': 1,
                'job_id': 'j', 'op_key': key, 'request_digest': fingerprint,
                'gateway_job_id': jobs.stable_job_id(key), 'request_fingerprint': fingerprint}
     command = NODE_CODEX_COMMAND[:2] + ['app-server']
-    with patch.object(work_dispatcher_codex, 'app_server_enabled', return_value=True), \
-         patch.object(work_dispatcher_codex, 'validate_app_server_spec', return_value={}), \
-         patch.object(work_dispatcher_codex, 'validate_app_server_command', return_value=command), \
+    with patch.object(codex_job, 'app_server_enabled', return_value=True), \
+         patch.object(codex_job, 'validate_app_server_spec', return_value={}), \
+         patch.object(codex_job, 'validate_app_server_command', return_value=command), \
          patch.object(jobs, 'apply_codex_temp_default', return_value={}), \
          patch.object(jobs, 'apply_codex_windowsapps_policy', side_effect=CodexWindowsAppsPolicyError('shell unavailable')) as policy:
         result = jobs.job_start(command, cwd='.', idempotency_key=key, request_fingerprint=fingerprint,

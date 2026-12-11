@@ -152,6 +152,17 @@ class CoreTests(unittest.TestCase):
             self.assertTrue(result["results"][0]["path"].endswith("visible.txt"))
             self.assertIn(result["backend"], {"ripgrep", "python"})
 
+    def test_search_text_inside_excluded_ancestor(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / ".local" / "selected"
+            root.mkdir(parents=True)
+            (root / "visible.txt").write_text("needle\n", encoding="utf-8")
+            (root / ".local").mkdir()
+            (root / ".local" / "hidden.txt").write_text("needle\n", encoding="utf-8")
+            for max_files in (None, 10):
+                result = core.search_text(str(root), "needle", "*.txt", max_files=max_files)
+                self.assertEqual([item["path"] for item in result["results"]], [str(root / "visible.txt")])
+
     def test_search_text_global_limit_reports_truncation(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

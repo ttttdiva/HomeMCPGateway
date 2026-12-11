@@ -150,6 +150,44 @@ _OBSERVE_SCRIPT = r"""
     return normalized(labelled || element.getAttribute('aria-label') || element.getAttribute('title'));
   };
   const parentOf = element => element.parentElement || element.getRootNode()?.host || null;
+  // Only bounded structural labels: never serialize a form, surrounding body
+  // text, input values, or editable contents to distinguish repeated controls.
+  const structuralText = node => {
+    if (!node || !visible(node) || node.isContentEditable ||
+        node.matches('input,textarea,select,[contenteditable]')) return '';
+    const parts = [];
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let child = walker.nextNode(), n = 0; child && n < 40; child = walker.nextNode(), n++) {
+      const parent = child.parentElement;
+      if (!parent || parent.isContentEditable ||
+          parent.closest('input,textarea,select,button,[contenteditable],[aria-hidden="true"],script,style')) continue;
+      let shown = true;
+      for (let current = parent; current; current = current.parentElement) {
+        const style = getComputedStyle(current);
+        if (style.display === 'none' || style.visibility === 'hidden') { shown = false; break; }
+        if (current === node) break;
+      }
+      if (shown) parts.push(normalized(child.nodeValue).slice(0, 100));
+      if (parts.join(' ').length >= 100) break;
+    }
+    return normalized(parts.join(' ')).slice(0, 100);
+  };
+  const structuralName = element => {
+    const ids = (element.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    const name = ids.map(id => structuralText(element.getRootNode().getElementById?.(id))).filter(Boolean).join(' ');
+    return normalized(name || element.getAttribute('aria-label') || element.getAttribute('title')).slice(0, 100);
+  };
+  const structuralContext = element => {
+    const contexts = [];
+    for (let ancestor = parentOf(element), depth = 0; ancestor && depth < 8 && contexts.length < 2; ancestor = parentOf(ancestor), depth++) {
+      if (!ancestor.matches('form,fieldset,dialog,section,article,nav,aside,[role="dialog"],[role="alertdialog"],[role="region"],[role="group"],[role="form"],[role="tabpanel"]')) continue;
+      const heading = Array.from(ancestor.children).find(child => child.matches('legend,h1,h2,h3,h4,h5,h6,[role="heading"]'));
+      const name = structuralName(ancestor) || structuralText(heading);
+      if (!name) continue;
+      contexts.push({role: (ancestor.getAttribute('role') || ancestor.tagName.toLowerCase()).slice(0, 32), label: name});
+    }
+    return contexts;
+  };
   const inScope = element => {
     if (!within) return true;
     for (let ancestor = parentOf(element); ancestor; ancestor = parentOf(ancestor)) {
@@ -184,6 +222,8 @@ _OBSERVE_SCRIPT = r"""
       placeholder: String(e.getAttribute('placeholder') || '').slice(0, 180),
       title: String(e.getAttribute('title') || '').slice(0, 180),
     };
+    const contexts = structuralContext(e);
+    if (contexts.length) item.structural_context = contexts;
     if (tag === 'a') item.href = String(e.href || '').slice(0, 1000);
     if (tag === 'select') {
       item.options = Array.from(e.options).slice(0, 60).map(option =>
@@ -397,14 +437,20 @@ async def ensure_attached_page_visible(
     session: dict[str, Any], page: Any, *, timeout_seconds: float = 1.0,
     tab_handle: str | None = None,
 ) -> dict[str, Any] | None:
-    """Bring a selected caller-owned attached tab forward, reporting bounded diagnostics."""
+    """Bring an explicitly selected or caller-owned attached tab forward."""
     handle = tab_handle or session.get("selected_tab_handle", "")
-    if (
-        not session.get("attached")
-        or handle not in session.get("owned_tab_handles", set())
-        or session.get("owned_tab_pages", {}).get(handle) is not page
-        or (tab_handle is None and handle != session.get("selected_tab_handle", ""))
-    ):
+    if not session.get("attached") or not handle:
+        return None
+    owned = (
+        handle in session.get("owned_tab_handles", set())
+        and session.get("owned_tab_pages", {}).get(handle) is page
+    )
+    selected = (
+        handle == session.get("selected_tab_handle", "")
+        and session.get("page") is page
+        and session.get("tab_pages", {}).get(handle) is page
+    )
+    if not (owned or selected):
         return None
     try:
         budget = min(1.0, max(0.0, float(timeout_seconds)))

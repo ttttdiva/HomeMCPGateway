@@ -13,7 +13,7 @@ from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
 from . import core, image_library, local_plan, x_post
-from . import android, browser_qa, desktop, git_qa, jobs, readiness, telemetry
+from . import android, browser_qa, desktop, fastsh_runtime, git_qa, jobs, readiness, telemetry
 from .qa_common import register_tools
 from .telemetry import instrument_tool, tracked_tool
 
@@ -23,6 +23,7 @@ async def lifespan(server):
     try:
         yield {}
     finally:
+        fastsh_runtime.close_all()
         await browser_qa.close_all()
 
 
@@ -39,7 +40,10 @@ mcp = MCPServer(
         "Use the exposed MCP tools to inspect or operate resources available in that "
         "workspace. The term 'workspace' refers to the Windows environment reached "
         "through this gateway. For user-supplied public X/Twitter post URLs, prefer "
-        "x_fetch_post before web-search snippets; it reads X directly and reports incomplete results."
+        "x_fetch_post before web-search snippets; it reads X directly and reports incomplete results. "
+        "For fast local searches, file/log/JSON/Git checks, parallel command batches, and background "
+        "sessions on Windows, prefer fastsh_run, fastsh_run_batch, and fastsh_session (resident "
+        "zero-spawn built-ins with 64 MB live-invalidated RAM cache and 150 ms orphan-pipe close)."
     ),
     lifespan=lifespan,
     middleware=[telemetry.ToolTelemetryMiddleware()],
@@ -247,7 +251,7 @@ def tool_log_summary(window_minutes: int = 60, top_n: int = 20) -> dict[str, Any
     return telemetry.summarize_logs(window_minutes, top_n)
 
 
-for module in (git_qa, jobs, android, readiness, browser_qa):
+for module in (fastsh_runtime, git_qa, jobs, android, readiness, browser_qa):
     register_tools(mcp, module.TOOLS)
 
 

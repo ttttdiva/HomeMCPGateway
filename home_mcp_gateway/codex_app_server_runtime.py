@@ -104,8 +104,9 @@ def server_request_response(frame: dict) -> tuple[dict, str | None]:
 
 
 class _Runtime:
-    def __init__(self, directory: Path, data: dict, save):
+    def __init__(self, directory: Path, data: dict, save, guard=None):
         self.directory, self.data, self.save = directory, data, save
+        self.guard = guard
         self.spec = data["app_server"]
         self.connection_id = uuid.uuid4().hex
         self.info = {"connection_id": self.connection_id,
@@ -194,6 +195,15 @@ class _Runtime:
         # both journal and actual-send order for requests and server replies.
         self.write_queue.put((time.monotonic(), frame, raw, steer_request))
 
+    def _guard_steer(self):
+        binding = self.data.get("dispatcher_binding")
+        if binding is None:
+            return "open"
+        try:
+            return self.guard.steer(binding, self.data, require_running=True)
+        except Exception:
+            return "unavailable"
+
     def _final_steer_guard(self, request):
         from home_mcp_gateway import job_steering as mailbox
         if self.failure:
@@ -205,8 +215,7 @@ class _Runtime:
             return "job_finished"
         if not self._steer_identity_matches():
             return "guard_mismatch"
-        from home_mcp_gateway.work_dispatcher_codex import steer_guard
-        guard = steer_guard(self.data.get("dispatcher_binding"), self.data, require_running=True)
+        guard = self._guard_steer()
         if guard != "open":
             return {"closed": "guard_closed", "mismatch": "guard_mismatch"}.get(guard, "guard_unavailable")
         # Guard I/O may have overlapped a stop or a native terminal notification.
@@ -328,7 +337,8 @@ class _Runtime:
         """Re-read the exact worker/job/child binding immediately before dispatch."""
         try:
             if (self.data.get("job_id") != self.directory.name
-                    or self.data.get("dispatcher_binding", {}).get("gateway_job_id") != self.directory.name
+                    or (self.data.get("dispatcher_binding") is not None and
+                        self.data["dispatcher_binding"].get("gateway_job_id") != self.directory.name)
                     or self.data.get("worker_pid") != os.getpid()
                     or identity(self.data.get("worker_pid"), self.data.get("worker_create_time")) != "alive"
                     or self.data.get("pid") != self.proc.pid
@@ -465,8 +475,7 @@ class _Runtime:
             if not self._steer_identity_matches():
                 mailbox.write_state(self.directory, request, "rejected", reason="guard_mismatch")
                 continue
-            from home_mcp_gateway.work_dispatcher_codex import steer_guard
-            guard = steer_guard(self.data.get("dispatcher_binding"), self.data, require_running=True)
+            guard = self._guard_steer()
             if guard != "open":
                 mailbox.write_state(self.directory, request, "rejected", reason={"closed": "guard_closed", "mismatch": "guard_mismatch"}.get(guard, "guard_unavailable"))
                 continue
@@ -526,7 +535,8 @@ class _Runtime:
             raise RuntimeFailure("appserver_stop_requested")
         if self.reader_done.is_set() and self.events.empty():
             if self.info["turn_outcome"] is None:
-                raise RuntimeFailure("appserver_connection_lost")
+                # The reader can record a failure after _drain but before EOF is observed.
+                raise RuntimeFailure(self.failure or "appserver_connection_lost")
 
     def _wait_rpc(self, rpc_id):
         # No arbitrary response timeout: a pending steering write stays uncertain
@@ -707,10 +717,10 @@ class _Runtime:
         self._persist()
 
 
-def run_app_server(directory: Path, data: dict, save) -> None:
+def run_app_server(directory: Path, data: dict, save, guard=None) -> None:
     """Called only after the worker's launch guard has matched the pinned job."""
-    from home_mcp_gateway.work_dispatcher_codex import app_server_enabled, validate_app_server_spec
+    from home_mcp_gateway.codex_job import app_server_enabled, validate_app_server_spec
     if not app_server_enabled():
         raise RuntimeFailure("appserver_disabled")
     data["app_server"] = validate_app_server_spec(data.get("app_server"), cwd=data.get("cwd"))
-    _Runtime(directory, data, save).run()
+    _Runtime(directory, data, save, guard=guard).run()

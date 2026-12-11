@@ -40,7 +40,7 @@ class JobTests(unittest.TestCase):
 
     def test_start_logs_exit_and_persistence(self):
         job = self.start("import sys; print('stdout marker'); print('stderr marker', file=sys.stderr); sys.exit(7)")
-        result = jobs.job_wait(job["job_id"], 10, self.runtime)
+        result = jobs.job_wait(job["job_id"], 30, self.runtime)
         self.assertEqual(result["status"], "exited")
         self.assertEqual(result["exit_code"], 7)
         self.assertIsNotNone(result["process_create_time"])
@@ -50,28 +50,43 @@ class JobTests(unittest.TestCase):
         disk = json.loads((Path(self.runtime) / "jobs" / job["job_id"] / "metadata.json").read_text())
         self.assertEqual(disk["exit_code"], 7)
         self.assertEqual(jobs.job_list(self.runtime)["jobs"][0]["job_id"], job["job_id"])
+        if os.name == "nt":
+            self.assertEqual(disk["launch_method"], "windows_interactive_task")
+            self.assertTrue(disk["scheduler_task_removed"])
 
     def test_wait_timeout_and_stop_descendants(self):
-        code = "import subprocess,sys,time; child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)']); print(child.pid, flush=True); time.sleep(120)"
-        job = self.start(code)
-        timed_out = jobs.job_wait(job["job_id"], .1, self.runtime)
+        code = ("import os,subprocess,sys,time; "
+                "flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0; "
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'], creationflags=flags); "
+                "print(child.pid, flush=True); time.sleep(90)")
+        job_id = self.start(code)["job_id"]
+        end = time.monotonic() + 30
+        while True:
+            running = jobs.job_tail(job_id, runtime_dir=self.runtime)
+            output = running["stdout"].strip()
+            if output or running["status"] not in jobs.ACTIVE or time.monotonic() >= end:
+                break
+            time.sleep(.05)
+        self.assertEqual(running["status"], "running", running)
+        self.assertTrue(output, running)
+        child_pid = int(output)
+        child_time = psutil.Process(child_pid).create_time()
+        timed_out = jobs.job_wait(job_id, .1, self.runtime)
         self.assertTrue(timed_out["timed_out"])
         self.assertEqual(timed_out["status"], "running")
         self.assertGreaterEqual(timed_out["elapsed_sec"], 0)
         self.assertIn("last_output", timed_out)
         self.assertIn("last_output_at", timed_out)
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            output = jobs.job_tail(job["job_id"], runtime_dir=self.runtime)["stdout"].strip()
-            if output:
-                break
-            time.sleep(.05)
-        child_pid = int(output)
-        child_time = psutil.Process(child_pid).create_time()
-        result = jobs.job_stop(job["job_id"], runtime_dir=self.runtime)
+        result = jobs.job_stop(job_id, timeout_sec=30, runtime_dir=self.runtime)
         self.assertEqual(result["status"], "stopped")
-        self.assertNotEqual(jobs.identity(child_pid, child_time), "alive")
-        self.assertNotEqual(jobs.identity(job["pid"], job["process_create_time"]), "alive")
+        self.assertEqual(result["stop_result"]["remaining_pids"], [])
+        self.assertIn(child_pid, result["stop_result"]["affected_pids"])
+        self.assertIn(running["pid"], result["stop_result"]["affected_pids"])
+        self.assertIn(jobs.identity(child_pid, child_time), jobs._GONE)
+        self.assertIn(jobs.identity(running["pid"], running["process_create_time"]), jobs._GONE)
+        if os.name == "nt":
+            self.assertEqual(result["launch_method"], "windows_interactive_task")
+            self.assertTrue(result["scheduler_task_removed"])
 
     def test_survives_starting_gateway_process_exit(self):
         code = "from home_mcp_gateway.jobs import job_start; import json,sys; print(json.dumps(job_start([sys.executable,'-u','-c',\"import time; print('survived'); time.sleep(1); print('done')\"], runtime_dir=sys.argv[1])))"

@@ -36,6 +36,8 @@ if __name__ == "__main__":
         stack.enter_context(patch.object(d.desktop_input, "configure", side_effect=lambda u: u))
         stack.enter_context(patch.object(d, "_approved_unreal_project_process", return_value=True))
         stack.enter_context(patch.object(d, "_is_cloaked", return_value=False))
+        stack.enter_context(patch.object(d.cua_backend, "executable", return_value=None))
+        stack.enter_context(patch.object(d.cua_backend, "legacy_enabled", return_value=True))
         stack.enter_context(patch.object(d.desktop_input, "activate"))
         stack.enter_context(patch.object(d.desktop_input, "perform",
                                          return_value={"backend": "SendInput"}))

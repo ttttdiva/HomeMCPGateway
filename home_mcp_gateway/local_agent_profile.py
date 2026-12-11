@@ -1,9 +1,8 @@
-"""Fixed, read-only stdio scope for a single authenticated AoiTalk AgentRun.
+"""Fixed read-only stdio scope for one trusted local agent run.
 
-The trusted 41 launcher owns this process and supplies its immutable scope. It
-must recheck live Agent authority before each call and close the child on revoke
-or cancellation. Environment identifiers are correlation data, not credentials
-or a replacement for 41 authentication. This is not a host-shell/OS sandbox.
+The launcher owns the scope and must recheck authority before each call and
+close the child on revoke or cancellation. Identifiers are correlation data,
+not credentials. This is not a host-shell or OS sandbox.
 """
 from __future__ import annotations
 
@@ -34,8 +33,6 @@ SECRET_NAMES = frozenset({
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
 })
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".kdbx", ".secret", ".secrets")
-# Keep at least the deny patterns in 41 src/security/sensitive_files.py; do not
-# import application modules across the two independently managed venvs.
 SECRET_PATTERN = re.compile(r"(?i)^(?:secrets?\.(?:json|ya?ml|toml|ini|env)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?)$")
 
 
@@ -65,7 +62,6 @@ def _timeout(value: Any) -> float:
 def clean_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """Allowlist only OS/Python essentials and this child's fixed scope."""
     result = {key: value for key, value in environ.items() if key.upper() in ENV_KEYS}
-    result["HOME_MCP_AOITALK_ENABLED"] = "0"
     return result
 
 
@@ -281,7 +277,7 @@ def create_server(scope: ReadOnlyScope):
     from mcp.server import MCPServer
     from mcp.types import ToolAnnotations
     server = MCPServer("Home MCP Gateway local agent", instructions=(
-        "Read-only workspace tools for one AoiTalk AgentRun. No host commands, "
+        "Read-only workspace tools for one local agent run. No host commands, "
         "writes, desktop, images, outbound requests, or redelegation are available."
     ))
     annotations = ToolAnnotations(read_only_hint=True, destructive_hint=False,

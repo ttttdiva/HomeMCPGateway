@@ -1,101 +1,37 @@
-# Codex app-server steering (offline implementation)
+# Codex app-server steering
 
-This feature is **default off**. Source and fake stdio tests do not establish live
-readiness. No live Codex runtime, authentication, service restart, or configuration
-change is part of this implementation.
+This transport is disabled by default. Set `HOME_MCP_CODEX_APP_SERVER_ENABLED=1`
+in the Gateway and worker environment to enable new app-server jobs. The
+existing exec route remains available without this setting; an exec job cannot be
+steered or converted to app-server after launch.
 
-`HOME_MCP_CODEX_APP_SERVER_ENABLED=1` must be explicitly enabled in the dispatcher
-and worker launch environment before a new dispatcher-bound job can use
-`transport: "codex_app_server"`. An omitted transport keeps the existing exec
-route. Running exec jobs cannot be steered or migrated.
+## Standalone launch
 
-## Opt-in request
-
-The version 2 manifest retains its existing top-level fields. A synthetic job
-entry looks like this; executable paths and the model must be the actual values
-selected by the root before a separately authorized live test:
+Use `job_start` with a unique `idempotency_key`, the transport and an immutable
+spec. The command must be the canonical Node executable and official Codex
+entrypoint, followed by `app-server`. For example, substitute installed absolute
+paths, a model, and an absolute working directory:
 
 ```json
 {
-  "job_id": "synthetic-steer-smoke",
-  "route": "gateway-codex",
-  "authorization_ref": "root:separately-authorized-smoke",
-  "transport": "codex_app_server",
-  "model": "ROOT_SELECTED_MODEL",
-  "effort": "high",
-  "node_executable": "C:\\ROOT_SELECTED_INSTALL\\node.exe",
-  "codex_entrypoint": "C:\\ROOT_SELECTED_INSTALL\\node_modules\\@openai\\codex\\bin\\codex.js",
-  "message": "Synthetic input: inspect this repository without changing any files."
-}
-```
-
-The dispatcher derives and pins the complete `app_server` spec in its immutable
-`create_request`:
-
-```json
-{
-  "model": "ROOT_SELECTED_MODEL",
-  "model_provider": "openai",
-  "effort": "high",
-  "input_text": "Synthetic input: inspect this repository without changing any files.",
-  "cwd": "D:\\Dev\\80_HomeMCPGateway",
-  "sandbox": "read-only",
-  "approval_policy": "never",
-  "approvals_reviewer": "user"
-}
-```
-
-The internal launch uses `job_start` with the existing exact dispatcher binding,
-stable operation key and dispatcher request fingerprint, plus
-`transport="codex_app_server"` and the full `app_server` object above. The command
-is exactly `[validated_node, validated_official_entrypoint, "app-server"]` and
-the cwd is the pinned Gateway repository. A public caller cannot omit the
-dispatcher binding and use `job_start` to start an arbitrary app-server.
-An optional manifest `app_server` object must exactly equal the derived spec.
-
-For completeness, this is the exact extended `job_start` body shape used by the
-dispatcher. Every binding/key/digest below is synthetic and must be replaced by
-the dispatcher's own committed values; hand-written placeholders cannot pass the
-guard:
-
-```json
-{
-  "command": ["C:\\ROOT_SELECTED_INSTALL\\node.exe", "C:\\ROOT_SELECTED_INSTALL\\node_modules\\@openai\\codex\\bin\\codex.js", "app-server"],
-  "cwd": "D:\\Dev\\80_HomeMCPGateway",
-  "idempotency_key": "wd2:codex_start:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "request_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "dispatcher_binding": {
-    "db_path": "D:\\Dev\\80_HomeMCPGateway\\.local\\work-dispatcher\\state.sqlite3",
-    "manifest_id": "synthetic-steer-manifest",
-    "manifest_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-    "root_source_id": "synthetic-root",
-    "root_epoch": 1,
-    "generation": 1,
-    "job_id": "synthetic-steer-smoke",
-    "op_key": "wd2:codex_start:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "request_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "gateway_job_id": "11111111-1111-4111-8111-111111111111",
-    "request_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  },
+  "command": ["C:\\path\\node.exe", "C:\\path\\node_modules\\@openai\\codex\\bin\\codex.js", "app-server"],
+  "cwd": "D:\\work\\project",
+  "idempotency_key": "my-unique-operation",
   "transport": "codex_app_server",
   "app_server": {
-    "model": "ROOT_SELECTED_MODEL",
-    "model_provider": "openai",
-    "effort": "high",
-    "input_text": "Synthetic input: inspect this repository without changing any files.",
-    "cwd": "D:\\Dev\\80_HomeMCPGateway",
-    "sandbox": "read-only",
-    "approval_policy": "never",
-    "approvals_reviewer": "user"
+    "model": "MODEL_NAME", "model_provider": "openai", "effort": "high",
+    "input_text": "Inspect this project.", "cwd": "D:\\work\\project",
+    "sandbox": "read-only", "approval_policy": "never", "approvals_reviewer": "user"
   }
 }
 ```
 
-Only OpenAI, read-only, approval `never`, and reviewer `user` are accepted in this
-initial scope. These are explicit restrictions of this transport; the source
-does not establish that the old exec route resolved to equivalent permissions.
-Model and effort remain selected by the dispatcher. Arbitrary RPCs, config maps,
-turn overrides, tools, plugin options and login options are not accepted.
+The spec allows only OpenAI, a read-only sandbox, approval `never`, and reviewer
+`user`; cwd must match the launch cwd. Arbitrary RPCs, configuration maps, tools,
+plugin options and login options are not accepted. A trusted local integration may
+supply its own worker entry and guard through the Python API; these are not MCP
+arguments. Existing bound jobs retain their stored identities and fail closed
+without their policy provider.
 
 ## Tools and receipts
 
@@ -128,9 +64,7 @@ of at most 255 characters. At most eight requests may remain pending. Neither
 tool accepts a runtime directory, filesystem path, command, model, sandbox, tools,
 or an arbitrary protocol `UserInput` object. Both MCP schemas use
 `additionalProperties: false`, and runtime argument validation rejects extra keys.
-The Gateway's existing authentication
-boundary and the exact dispatcher binding/control identity are the authorization
-scope. There is no new per-user ownership or ACL system.
+The Gateway authentication boundary and exact job/control identity are the authorization scope. There is no new per-user ownership or ACL system.
 
 The Gateway atomically publishes immutable, job-local requests. The worker alone
 writes delivery state and evidence. Reusing a key with the same body returns the
@@ -154,11 +88,9 @@ receipt can reflect the original RPC's late reply without issuing a new RPC.
 Exec jobs return `steer_unsupported`; jobs without an active turn return
 `no_active_turn`. A turn-ending race never starts another turn or another job.
 
-Submit checks run at Gateway admission and again immediately before the worker
-writes the steer RPC. They verify manifest bytes/digest/generation, root epoch,
-route, execution and exact operation/spec identity. The running steer guard
-ignores the startup `arm_expires_at` lease. Manifest revocation, expiry, a newer
-root epoch, stop and the mailbox close fence prevent new sends.
+Bound jobs may supply a trusted local `JobGuard`; launch and steer checks fail
+closed when a binding exists and its guard is unavailable. Unbound standalone
+jobs use the Gateway's normal authentication and job identity checks.
 
 ## Protocol and result evidence
 
@@ -180,8 +112,7 @@ send/receive envelopes, while authentication request content is redacted.
 The journal is bounded to 64 MiB and a frame to 1 MiB; exceeding either fails
 closed with `appserver_evidence_limit`.
 
-Dispatcher and observer select the dedicated verifier using the pinned
-transport. A result requires the target thread/turn's native `turn/completed` and
+A local integration can use the dedicated verifier for the pinned transport. A result requires the target thread/turn's native `turn/completed` and
 the last completed target `agentMessage` before it. Other turns, proactive
 messages and partial deltas do not supply the final answer. Failed and interrupted
 turns cannot succeed. The evidence digest covers the pinned spec, native terminal
@@ -201,24 +132,15 @@ termination. Its single monotonic deadline reserves two seconds of the default
 ten-second budget for tree termination. Worker-loss fallback retains exact PID
 and process creation-time verification.
 
-## Remaining live checks
+## Live checks
 
-A separately authorized root smoke test must establish actual `turn/steer`
-acceptance, real `userMessage.clientId` events, Windows app-server stdin EOF
-behavior, authentication-mode server requests, policy resolution and provider
-behavior. Fake fixtures do not establish any of these. Visibility of native
-request-user-input, MCP and plugins also remains unverified.
-
-The minimal next entry is one fresh version 2 dispatcher job with the transport
-above, the explicitly enabled launch environment, an actual selected model and
-validated installed paths. Poll that job for its active turn ID, submit one
-synthetic `job_steer` body, and read the matching `job_steer_status` receipt. Any
-live execution, enabling/configuration and restart needed to load this source
-require a separate instruction; none is performed by this offline task.
+The fixture suite uses a Python fake server. Actual provider policy resolution,
+steer acceptance, native client IDs, and Windows pipe behavior require a live
+runtime test and are not established by the fixture suite.
 
 ## Windows Codex shell selection
 
-Gateway job launches, including the dispatcher and app-server, and direct
+Gateway job launches, including app-server, and direct
 Codex commands submitted through `run_command` or `start_process`, apply a
 Windows-only child PATH policy. A `pwsh.exe` in a known WindowsApps alias or
 package directory, including PowerShell MSIX paths and resolved links into

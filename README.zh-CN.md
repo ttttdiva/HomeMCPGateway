@@ -2,13 +2,14 @@
 
 # Home MCP Gateway
 
-**一个隧道 MCP 服务器，让云端 AI（ChatGPT / Claude Code 与 claude.ai / Muse）通过 MCP 工具操作 Windows 工作区。**（也可用于操作自己家中的 PC）
+**一个隧道 MCP 服务器，让云端 AI（ChatGPT / Claude Duet / Claude Code / claude.ai / Muse / Gemini）通过 MCP 工具操作 Windows 工作区。**（也可用于操作自己家中的 PC）
 
-PC 上运行同一个 Gateway（93 个工具），各 AI 服务分别将其注册为自己的连接器（插件）。无需开放任何入站端口。
+PC 上运行同一个 Gateway（96 个工具），各 AI 服务分别将其注册为自己的连接器（插件）。无需开放任何入站端口。
 
 ```text
 ChatGPT        ── OpenAI Secure MCP Tunnel ──┐
-Claude Code ─┐                               ├─> Home MCP Gateway ─> Windows
+Claude Duet ─┐
+Claude Code ─┤                               ├─> Home MCP Gateway ─> Windows
 claude.ai   ─┴─ HTTPS（Cloudflare Tunnel 等）─┤   （文件 / 命令 / 浏览器 /
 Muse           ── HTTPS（Cloudflare Tunnel 等）─┘    桌面 / Git / Android ...）
 ```
@@ -60,7 +61,9 @@ Set-Location HomeMCPGateway
 
 临时手动连接用 `.\scripts\connect_tunnel.ps1`，重启用 `Restart-Gateway.bat`。
 
-## Gemini / Muse / Claude Code（云端）
+## Gemini / Muse / Claude Duet / Claude Code（云端）
+
+Claude Duet 可以通过 Claude 的自定义连接器直接调用 Gateway 工具，无需其他应用或仓库。
 
 无需其他基础设施仓库。只选择需要的服务：
 
@@ -77,20 +80,15 @@ Set-Location HomeMCPGateway
 | 任务名 | 连接对象 | 本地 |
 | --- | --- | --- |
 | `80_HomeMCPGateway - ChatGPT` | ChatGPT | tunnel-client |
-| `80_HomeMCPGateway - Claude Code` | Claude Code / claude.ai | `127.0.0.1:8766` |
+| `80_HomeMCPGateway - Claude Code` | Claude Duet / Claude Code / claude.ai | `127.0.0.1:8766` |
 | `80_HomeMCPGateway - Muse` | Muse | `127.0.0.1:8765` |
 | `80_HomeMCPGateway - Gemini` | Gemini Tasks | `127.0.0.1:8767` |
 
 修改代码或 `.env` 后，用 `Stop-ScheduledTask` → `Start-ScheduledTask` 重启相应任务，然后在 AI 端刷新工具列表。
 
-## AoiTalk 集成（可选）
-
-仅在使用 AoiTalk 时：可通过单独的 Tunnel 公开专用 MCP（35 个工具）（`connect_tunnel.ps1 -Target aoitalk`）。它不属于通用 Gateway。详见 [AoiTalk 专用 MCP](docs/aoitalk-plugin.md)。
-
 ## 其他文档
 
 - [Codex 启动与 WindowsApps 处理](docs/codex-app-server.md) — 由 Gateway 启动的 Codex 以完全访问权限运行并继承全部环境变量
-- [长时间作业 dispatcher / supervisor](docs/work-dispatcher.md)、[resource queue](docs/resource-queue.md)
 - [Muse Workspace MCP](docs/muse-workspace-mcp.md) — 仅向 Muse 公开已登记 worktree 的独立服务器
 
 ## 故障排除
@@ -105,3 +103,7 @@ Set-Location HomeMCPGateway
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+## fastsh 集成
+
+可选的 fastsh 常驻运行时提供 `fastsh_run`、`fastsh_run_batch` 和 `fastsh_session`。可通过 `HOME_MCP_FASTSH_ENABLED` 和 `HOME_MCP_FASTSH_PATH` 配置。

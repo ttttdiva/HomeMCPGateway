@@ -7,7 +7,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from home_mcp_gateway import jobs, work_dispatcher_codex as codex, job_steering
+from home_mcp_gateway import jobs, codex_job as codex, job_steering
 from home_mcp_gateway.codex_app_server import parse_appserver_journal
 
 

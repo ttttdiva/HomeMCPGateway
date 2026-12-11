@@ -54,4 +54,4 @@ class DirectEdgeConnectGuardTests(unittest.TestCase):
                 if pattern.search(source):
                     violations.append(f"{relative}: {name}")
 
-        self.assertEqual(violations, [], "Direct Edge DevTools access is AoiTalk-only:\n" + "\n".join(violations))
+        self.assertEqual(violations, [], "Direct Edge DevTools access is forbidden:\n" + "\n".join(violations))

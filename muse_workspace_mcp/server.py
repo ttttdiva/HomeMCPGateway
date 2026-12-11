@@ -1,9 +1,9 @@
-"""FastMCP HTTP server for the Muse workspace service.
+"""MCPServer HTTP server for the Muse workspace service.
 
 The workspace policy and all filesystem/git operations live in
 ``muse_workspace_mcp.service``.  This module is deliberately a thin adapter:
 it registers the stable MCP tool names, keeps the endpoint URL stable, and
-adds the legacy path-secret plus bearer-token guard around the FastMCP ASGI
+adds the legacy path-secret plus bearer-token guard around the MCPServer ASGI
 application.
 
 The module supports both the production entry point::
@@ -25,7 +25,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
 
@@ -95,7 +95,7 @@ def _read_secret_file(path: str | os.PathLike[str], *, token: bool = False) -> s
 def _normalise_output(value: Any) -> Any:
     """Keep the old tools' text contract while allowing service data objects.
 
-    FastMCP 1.25 serialises dictionaries as structured content.  The previous
+    MCPServer 1.25 serialises dictionaries as structured content.  The previous
     review server returned text, and Muse integrations expect a text block, so
     service mappings/sequences are encoded deterministically here.  Existing
     string responses remain byte-for-byte untouched.
@@ -236,19 +236,18 @@ def build_server(
     *,
     port: int = DEFAULT_PORT,
     prefix: str = DEFAULT_PREFIX,
-) -> FastMCP:
-    """Build a FastMCP instance with the stable Muse tool surface.
+) -> MCPServer:
+    """Build a MCPServer instance with the stable Muse tool surface.
 
     Args:
         service: An injected ``WorkspaceService`` (or protocol-compatible
             fake).  When omitted, callers must use :func:`build_from_paths`.
         secret: Path secret read by the caller from ``--secret-file``.
-        port: Local listen port used by FastMCP's settings.
+        port: Local listen port used by MCPServer's settings.
         prefix: Stable ingress prefix, normally ``/muse-mcp``.
 
-    The returned object is not started.  Use ``server.run("streamable-http")``
-    for a no-token local test, or :func:`build_app` with the bearer token for
-    the production guarded app.
+    The returned object is not started. Use :func:`build_app` with a bearer
+    token to create the production guarded app.
     """
 
     secret = _validate_secret(secret)
@@ -261,22 +260,11 @@ def build_server(
         raise ServerConfigurationError("invalid_port")
 
     endpoint = f"{prefix}/{secret}/mcp"
-    mcp = FastMCP(
+    mcp = MCPServer(
         "muse-workspace-mcp",
         instructions=(
             "Workspace-scoped Muse MCP server. Filesystem and git policy is "
             "enforced by the selected registered workspace."
-        ),
-        host="127.0.0.1",
-        port=port,
-        streamable_http_path=endpoint,
-        stateless_http=True,
-        json_response=True,
-        # The ingress endpoint is intentionally bound to loopback and is
-        # protected by the capability path. DNS rebinding checks would reject
-        # the Cloudflare forwarding host before the application sees it.
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=False
         ),
     )
 
@@ -400,7 +388,7 @@ def build_server(
 
     # The wrapper uses this metadata for an authentication audit sink and for
     # tests that need to assert the fixed endpoint without reaching private
-    # FastMCP settings.
+    # MCPServer settings.
     setattr(mcp, "_muse_endpoint_path", endpoint)
     setattr(mcp, "_muse_service", service)
     setattr(mcp, "_muse_audit_path", _service_audit_path(service))
@@ -416,7 +404,7 @@ def build_from_paths(
     check_runner: Callable[..., Any] | None = None,
     port: int = DEFAULT_PORT,
     prefix: str = DEFAULT_PREFIX,
-) -> FastMCP:
+) -> MCPServer:
     """Construct a production server and its policy service from paths."""
 
     cls = _service_type()
@@ -515,12 +503,12 @@ def build_app(
             checks_enabled=False,
         )
 
-    ``build_app(server, token=...)`` wraps an already-built FastMCP, while
+    ``build_app(server, token=...)`` wraps an already-built MCPServer, while
     ``build_app(service, secret, token, ...)`` wraps an injected service.  A
     legacy positional form with ``registry, audit, secret, port, prefix,
     token, checks_enabled, runner`` is accepted for local harnesses only.
     The returned object is an ASGI callable; it is ready for uvicorn and does
-    not expose the unguarded FastMCP app.
+    not expose the unguarded MCPServer app.
     """
 
     # Compatibility with the short-lived positional helper used by older
@@ -528,7 +516,7 @@ def build_app(
     if legacy:
         if len(legacy) < 2 or server_or_service is None or secret is None:
             raise TypeError("invalid_build_app_arguments")
-        if isinstance(server_or_service, FastMCP):
+        if isinstance(server_or_service, MCPServer):
             raise TypeError("invalid_build_app_arguments")
         registry_path = os.fspath(server_or_service)
         audit_path = os.fspath(secret)
@@ -556,12 +544,12 @@ def build_app(
             port=port,
             prefix=prefix,
         )
-    elif isinstance(server_or_service, FastMCP):
+    elif isinstance(server_or_service, MCPServer):
         server = server_or_service
         if secret is not None:
             # Accept the convenient ``build_app(server, secret, token)`` form
             # used by a few in-process harnesses, but validate it before the
-            # endpoint is obtained.  The already-built FastMCP remains the
+            # endpoint is obtained.  The already-built MCPServer remains the
             # authority for the actual route.
             if not isinstance(secret, str):
                 raise TypeError("secret must be text")
@@ -577,13 +565,11 @@ def build_app(
         )
 
     endpoint_path = getattr(server, "_muse_endpoint_path", None)
-    if not isinstance(endpoint_path, str):
-        endpoint_path = str(getattr(server.settings, "streamable_http_path", ""))
     if not endpoint_path:
         raise ServerConfigurationError("invalid_endpoint")
     # ``build_app`` is the guarded entry point.  An empty token must never
     # silently turn authentication off; use ``build_server`` directly only
-    # for an intentionally unguarded in-process FastMCP harness.
+    # for an intentionally unguarded in-process MCPServer harness.
     if not isinstance(token, str):
         raise ServerConfigurationError("invalid_token")
     if len(token) < 32:
@@ -592,7 +578,11 @@ def build_app(
         raise ServerConfigurationError("invalid_token")
 
     sink = Path(audit_path) if audit_path is not None else getattr(server, "_muse_audit_path", None)
-    inner = server.streamable_http_app()
+    inner = server.streamable_http_app(
+        streamable_http_path=endpoint_path, json_response=True, stateless_http=True,
+        host="127.0.0.1",
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
     return _auth_guard(
         inner,
         endpoint_path=endpoint_path,

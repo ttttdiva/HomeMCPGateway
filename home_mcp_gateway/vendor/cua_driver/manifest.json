@@ -1,0 +1,14 @@
+{
+  "version": "0.73.0",
+  "platform": "windows-x86_64",
+  "source": "https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.73.0",
+  "source_commit": "cd0e16f3d16a3c7dfd43bdbb1f549439cd01c67e",
+  "upstream_archive_sha256": "39302a75c925a7ac842d9b9941f23415d50b8a3151d6d8f69997300902d41b37",
+  "files": {
+    "cua-driver.exe": "3319d19e0f4b0278cd739850cd45c2992e59114c4b52cb792113921737a061ac",
+    "cua-driver-uia.exe": "14baa2bf5e4ceedf4ad7134f9993001d313857c531f1517d2f8b567e942595d3",
+    "cua-cursor-theme.exe": "c6a6dd96c5278b4104699530cc320b2efb5ec0e371d72c2c74ddb074a85d53bb",
+    "LICENSE.md": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9",
+    "THIRD_PARTY_NOTICES.md": "5860ee54b73d3d84f8af8a3c3fc996739755297d91e259314416378548ee8f6d"
+  }
+}

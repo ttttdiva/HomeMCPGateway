@@ -189,13 +189,13 @@ def _guard_pointer(element, automation, types, payload: dict) -> dict:
 
 def _handle(payload: dict, automation, types) -> dict:
     mode = payload.get("mode")
-    if mode not in ("observe", "act", "guard"):
+    if mode not in ("observe", "act", "guard", "validate"):
         raise ValueError(f"Unknown UIA worker mode: {mode}")
     max_nodes, max_depth = int(payload["max_nodes"]), int(payload["max_depth"])
     max_elements = int(payload.get("max_elements", 80))
     if not 1 <= max_nodes <= 20000 or not 0 <= max_depth <= 64 or not 1 <= max_elements <= 500:
         raise ValueError("Invalid UI Automation traversal limits")
-    if mode in ("act", "guard") and not payload.get("runtime_id"):
+    if mode in ("act", "guard", "validate") and not payload.get("runtime_id"):
         raise ValueError("stale_observation: element has no stable runtime ID; observe again or use SendInput")
     roles = {getattr(types, k): k[len("UIA_"):-len("ControlTypeId")]
              for k in dir(types) if k.startswith("UIA_") and k.endswith("ControlTypeId")}
@@ -216,7 +216,7 @@ def _handle(payload: dict, automation, types) -> dict:
                 errors.append(str(exc))
             identity = None
         if identity:
-            if mode in ("act", "guard") and identity["runtime_id"] == payload["runtime_id"]:
+            if mode in ("act", "guard", "validate") and identity["runtime_id"] == payload["runtime_id"]:
                 for field in ("role", "name", "automation_id", "process_id", "native_hwnd"):
                     if identity[field] != payload[field]:
                         raise ValueError("stale_observation: UIA runtime ID reused or element identity changed")
@@ -224,6 +224,10 @@ def _handle(payload: dict, automation, types) -> dict:
                     raise ValueError("stale_observation: UIA ownership changed before action")
                 if mode == "guard":
                     return _guard_pointer(element, automation, types, payload)
+                if mode == "validate":
+                    if not element.CurrentIsEnabled:
+                        raise ValueError("stale_observation: UIA element disabled")
+                    return {"ok": True, "backend": BACKEND, "runtime_id": identity["runtime_id"]}
                 _operate(element, types, payload["action"], payload.get("text", ""))
                 return {"ok": True, "backend": BACKEND, "action": payload["action"],
                         "runtime_id": identity["runtime_id"], "worker_pid": os.getpid()}
@@ -258,7 +262,7 @@ def _handle(payload: dict, automation, types) -> dict:
         except Exception as exc:
             if len(errors) < 20:
                 errors.append(str(exc))
-    if mode in ("act", "guard"):
+    if mode in ("act", "guard", "validate"):
         raise ValueError("stale_observation: UIA element is gone or outside traversal limits; observe the window again")
     # Repeated IDs are not trustworthy selectors either. Keep them observable,
     # but don't advertise pattern actions that could hit a different element.

@@ -1,0 +1,8 @@
+name = "formal_specs"
+version = "0.1.0"
+defaultTargets = ["FormalSpecs"]
+leanOptions = { warningAsError = true, autoImplicit = false }
+
+[[lean_lib]]
+name = "FormalSpecs"
+globs = ["FormalSpecs.*"]

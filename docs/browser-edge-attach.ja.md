@@ -3,9 +3,9 @@
 通常のQAブラウザーと、普段使っているEdgeは別のモードです。
 
 - `browser_start` はGatewayが起動する所有ブラウザーです。既定では独立したPlaywrightセッションを作ります。
-- `browser_attach_edge` はAoiTalk（41）が起動時に管理する専用Edge brokerからcaller sessionを作ります。Gateway/Jevは認証付きWindows named pipe経由でbrokerへ問い合わせ、loopback限定のPlaywright WebSocketへ接続します。Gatewayはbrokerのクライアントとして動作し、brokerやEdgeを起動しません。
+- `browser_attach_edge` は設定された専用Edge brokerからcaller sessionを作ります。Gateway/Jevは認証付きWindows named pipe経由でbrokerへ問い合わせ、loopback限定のPlaywright WebSocketへ接続します。Gatewayはbrokerのクライアントとして動作し、brokerやEdgeを起動しません。
 
-専用EdgeへのCDP接続はAoiTalk（41）のbrokerが管理します。Gateway/Jevは直接CDP接続や`DevToolsActivePort`の読取を行わず、認証付きnamed pipeから取得したendpointだけを使います。41が起動していない、またはbrokerに接続できない場合は`edge_broker_unavailable`を返します。別のブラウザーへ自動で切り替えません。
+専用EdgeへのCDP接続は外部のbrokerが管理します。Gateway/Jevは直接CDP接続や`DevToolsActivePort`の読取を行わず、認証付きnamed pipeから取得したendpointだけを使います。brokerに接続できない場合は`edge_broker_unavailable`を返します。別のブラウザーへ自動で切り替えません。
 
 既存Edgeを使う場合は、`browser_attach_edge` の結果にある `tab_handle` を `browser_select_tab` に渡して対象を選びます。`browser_list_tabs` は再列挙と新しいタブの確認に使えます。タブハンドルは一覧順に依存せず、ページ遷移後も同じタブを指します。選択したタブが閉じられた場合は `browser_tab_closed` を返し、別タブへ切り替えません。曖昧さを避けるため、最初の対象は明示選択してください。
 
@@ -157,7 +157,7 @@ browser_run_plan(
 )
 ```
 
-同じlabel/placeholderの候補が複数ある場合は、element stepに `within`, `test_id`, `nth` を必要なものだけ追加できます。`within` は祖先のnamed `region` / named `section` のaccessible name（例: `"AoiDots composer"`）かCSS scope（`#chat-panel`, `.composer`, または任意selectorに使う `css:form`、最大512文字）です。accessible nameを明示する場合は `region:名前` prefixも使えます。`test_id` は対象要素の `data-testid` と完全一致し、最大256文字です。`nth` は絞り込み後の候補順に対する0始まり番号（0–99）です。`nth`を省略したときに最初の候補を自動採用することはありません。各条件は併用でき、指定なしなら従来どおりJevが候補を選びます。
+同じlabel/placeholderの候補が複数ある場合は、element stepに `within`, `test_id`, `nth` を必要なものだけ追加できます。`within` は祖先のnamed `region` / named `section` のaccessible name（例: `"Message composer"`）かCSS scope（`#chat-panel`, `.composer`, または任意selectorに使う `css:form`、最大512文字）です。accessible nameを明示する場合は `region:名前` prefixも使えます。`test_id` は対象要素の `data-testid` と完全一致し、最大256文字です。`nth` は絞り込み後の候補順に対する0始まり番号（0–99）です。`nth`を省略したときに最初の候補を自動採用することはありません。各条件は併用でき、指定なしなら従来どおりJevが候補を選びます。
 
 ```python
 browser_run_plan(
@@ -166,7 +166,7 @@ browser_run_plan(
         "action": "fill",
         "instruction": "Message",
         "value": "fixture text",
-        "within": "AoiDots composer",
+        "within": "Message composer",
     }],
     max_steps=1,
 )
@@ -174,7 +174,7 @@ browser_run_plan(
 
 `browser_click`と`browser_fill`も同じ `within`, `test_id`, `nth` を省略可能引数として受け付けます。`selector`自体は従来どおり必須のCSS selectorです。例えば `browser_fill(session_id, "textarea[placeholder='Write a message']", value, test_id="chat-composer")` で、selector一致要素をdata-testidでも絞れます。直接toolに絞り込みを渡さない場合は、従来のlocatorがそのまま使われます。filter文字列はJev候補データへ追加されません。絞り込みで候補が0件なら `browser_candidate_not_found`、不正なscope CSSなら `browser_within_invalid`（直接click/fillは `browser_element_filter_invalid`）で止まります。複数候補を絞らずJevが曖昧と判断した場合は、従来どおり `jev_low_confidence` 等になります。
 
-Jev MCPには決め打ちの `browser_click`, `browser_fill`, `browser_keyboard` と、boundedなDOM読み取り `browser_find` もあります。attached Edgeでは4 toolとも、同じcallerの `browser_open_tab` で作成され現在選択されているowned tabと、必須の `guard_url`（完全一致）または `guard_url_prefix`（同一originとpath prefix）を検証します。未所有/未選択tabは `browser_<tool>_tab_not_owned`、URL不一致は `browser_<tool>_url_mismatch`、guard欠落は `browser_<tool>_url_guard_required` です。`browser_click`の既存`expected_url`はclick後のpostcondition用なので、添付Edgeの事前guardには `guard_url` / `guard_url_prefix` を使います。`browser_fill`値は戻り値・telemetry logに含まれません。`browser_find`は最大50件で、form controlの本文/value属性を返さず属性をallowlistします。全体のrendered textを返す`browser_page_text`はJev MCPには公開しません。
+Jev MCPには決め打ちの `browser_click`, `browser_fill`, `browser_keyboard` と、boundedなDOM読み取り `browser_find` もあります。attached Edgeでは4 toolとも、`browser_select_tab` または `browser_open_tab` によって明示的に選択された既存または新規タブと、必須の `guard_url`（完全一致）または `guard_url_prefix`（同一originとpath prefix）を検証します。未選択tabは `browser_tab_selection_required`、URL不一致は `browser_<tool>_url_mismatch`、guard欠落は `browser_<tool>_url_guard_required` です。`browser_click`の既存`expected_url`はclick後のpostcondition用なので、添付Edgeの事前guardには `guard_url` / `guard_url_prefix` を使います。`browser_fill`値は戻り値・telemetry logに含まれません。`browser_find`は最大50件で、form controlの本文/value属性を返さず属性をallowlistします。全体のrendered textを返す`browser_page_text`はJev MCPには公開しません。
 
 ```python
 await browser_fill(
@@ -195,25 +195,25 @@ click候補がまだDOMに現れていない場合、Jevへ問い合わせる前
 
 ### 複数callerが共有するEdgeの背景tab
 
-複数callerが同じEdgeウィンドウでtabを開くと、先に開いたowned tabが背景になり、`document.visibilityState` が `hidden` になることがあります。背景tabでは `requestAnimationFrame` が止まり、Playwrightのclickがactionabilityのstable判定で待ち続ける場合があります。Gatewayはowned tabへのclick、fill、keyboard、dragとrun planのclick/fill/typeの直前にtabを前面化し、最大1秒だけvisibleへの変化を待ちます。clickがhidden tabで終わり、実行前のtimeoutと確認できた場合に限り、全体timeoutの範囲内で再試行します。最終的にもhiddenなら固定エラー `browser_click_tab_hidden` を返します。自動前面化により、Edgeでユーザーが見ていたtabが切り替わる副作用があります。
+複数callerが同じEdgeウィンドウでtabを開くと、先に開いたowned tabが背景になり、`document.visibilityState` が `hidden` になることがあります。背景tabでは `requestAnimationFrame` が止まり、Playwrightのclickがactionabilityのstable判定で待ち続ける場合があります。Gatewayは明示選択tabへのclick、fill、keyboard、run planのclick/fill/typeと、owned tabのdragの直前にtabを前面化し、最大1秒だけvisibleへの変化を待ちます。clickがhidden tabで終わり、実行前のtimeoutと確認できた場合に限り、全体timeoutの範囲内で再試行します。最終的にもhiddenなら固定エラー `browser_click_tab_hidden` を返します。自動前面化により、Edgeでユーザーが見ていたtabが切り替わる副作用があります。
 
-Edge brokerへの接続が失敗しても、隔離ブラウザーへ自動で切り替えません。Gatewayは41が管理するbrokerへ再照会します。`browser_run_plan` をセッションIDなしで呼ぶ既存の隔離実行動作は別経路として残っています。隔離実行を使う場合は`browser_start`を明示してから、そのセッションIDを渡してください。
+Edge brokerへの接続が失敗しても、隔離ブラウザーへ自動で切り替えません。Gatewayは設定されたbrokerへ再照会します。`browser_run_plan` をセッションIDなしで呼ぶ既存の隔離実行動作は別経路として残っています。隔離実行を使う場合は`browser_start`を明示してから、そのセッションIDを渡してください。
 
 タブ一覧はタイトルやページ本文を取得せず、安定ハンドルとURLだけを返します。URLのユーザー情報、query、fragmentは除去されます。添付モードの`browser_errors`は選択中ページだけを監視し、コンソール本文と例外メッセージを`[redacted]`にします。Jevプランは明示的な`read`ステップがない限り、結果本文を返しません。
 
-Jevは外部推論サービスです。選択ページの操作候補ラベルはJevへ送られるため、認証ページの無関係な内容を対象にせず、合成したQAページを使ってください。JevにはHTML全体やフォームの入力値を渡しません。
+Jevは外部推論サービスです。選択ページの操作候補ラベルはJevへ送られるため、認証ページの無関係な内容を対象にせず、合成したQAページを使ってください。JevにはHTML全体やフォームの入力値を渡しません。同名コントロールの区別用に、近いフォーム・グループ・領域・ダイアログなど最大2件の構造ラベル（各100文字まで）を候補に追加します。編集領域やフォーム値を取得せず、リクエスト上限に達する場合は補足ラベルだけを除外して元の候補集合を維持します。候補を区別できない場合は none を選ぶよう指示します。
 
 ### 接続要件
 
 ### brokerの管理
 
-専用Edge brokerはAoiTalk（41）の`src/services/local_browser/cdp_broker.py`で動き、41が起動時に管理します。Gatewayの`home_mcp_gateway/edge_cdp_broker.py`はクライアント専用で、`%LOCALAPPDATA%\AoiTalk\browser-broker\control.json`と`control.authkey`を読み、認証付きWindows named pipeへ`status`または`ensure_browser`を送ります。GatewayはbrokerやEdgeを起動・停止しません。brokerから受け取るWebSocket endpointはloopbackに限定し、endpointや鍵をログ・例外へ出しません。
+Gatewayにはbrokerサーバーは同梱されません。`browser_attach_edge` を使うには、`ensure_browser` / `status` の認証付き named pipe プロトコルと loopback Playwright WebSocket に対応するbrokerを別途用意し、起動してください。単独環境でbrokerがない場合は `browser_start` の隔離ブラウザーを使えますが、既存Edgeへのアタッチはできません。
 
+Gatewayの `home_mcp_gateway/edge_cdp_broker.py` はクライアント専用です。外部で起動・管理する互換brokerが必要で、GatewayはbrokerやEdgeを起動・停止しません。既定の制御ディレクトリは `%LOCALAPPDATA%\HomeMCPGateway\browser-broker`、pipe名前空間は `HomeMCPGateway.BrowserBroker` です。異なるbrokerを使う場合は、信頼できるローカル絶対ディレクトリを `HOME_MCP_EDGE_BROKER_DIR`、pipeの名前空間を `HOME_MCP_EDGE_BROKER_PIPE_NAMESPACE` に設定します。制御ファイル `control.json` と32バイトの `control.authkey` を読み、認証付きのユーザー別ローカルnamed pipeへ接続します。brokerから受け取るWebSocket endpointはloopbackに限定し、endpointや鍵をログ・例外へ出しません。
 旧Scheduled Task `Home MCP Edge CDP Broker` が残っている場合は、`scripts/retire_edge_cdp_broker_task.ps1`で停止・無効化してください。スクリプトは登録アクションが旧Gateway brokerの`pythonw`であることを確認し、該当する旧brokerプロセスだけを停止します。Edgeプロセスは停止しません。
 
-41が動いていない場合、named pipeへ接続できず`browser_attach_edge`は固定エラー`edge_broker_unavailable`を返します。接続に失敗しても隔離ブラウザーへ自動切替しません。`browser_attach_edge(timeout_sec=...)`はbrokerへの問い合わせ待機を1〜60秒で指定でき、応答に応じて`edge_broker_connecting`などの固定コードを返します。
+brokerが動いていない場合、named pipeへ接続できず`browser_attach_edge`は固定エラー`edge_broker_unavailable`を返します。接続に失敗しても隔離ブラウザーへ自動切替しません。`browser_attach_edge(timeout_sec=...)`はbrokerへの問い合わせ待機を1〜60秒で指定でき、応答に応じて`edge_broker_connecting`などの固定コードを返します。
 
-ローカルのAoiTalkへは、パスワードを使わず`python scripts/seed_dedicated_edge_login.py --user-id <uuid>`でセッションcookieを入れます（41側の`frontend/scripts/issue-local-browser-session.mjs`が通常のセッションを発行し、値はメモリ上だけでbroker経由のcookie jarへ渡します。有効期間は7日なので週に1回再実行します）。
 
 GatewayはEdgeの起動・終了、プロファイル変更、debug設定変更、Cookie/Storage取得、拡張機能インストール、同意ダイアログ受諾を行いません。組織ポリシーが接続を無効にしている場合は、その制限を迂回しません。
 

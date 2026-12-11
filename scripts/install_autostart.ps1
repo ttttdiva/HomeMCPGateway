@@ -1,6 +1,4 @@
 param(
-    [ValidateSet('home-mcp', 'aoitalk')]
-    [string]$Target = 'home-mcp',
     [string]$TaskName
 )
 
@@ -14,10 +12,12 @@ $PowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powersh
 $Launcher = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'connect_tunnel.ps1'))
 $PowerShell = [IO.Path]::GetFullPath($PowerShell)
 if (-not $TaskName) {
-    $TaskName = if ($Target -eq 'aoitalk') { 'Home MCP Gateway - AoiTalk' } else { '80_HomeMCPGateway - ChatGPT' }
+    $TaskName = '80_HomeMCPGateway - ChatGPT'
 }
-$Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Watch -Target {1}' -f $Launcher, $Target
-$Action = New-ScheduledTaskAction -Execute $PowerShell -Argument $Arguments -WorkingDirectory $Root
+$Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Watch' -f $Launcher
+$Cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$CmdArguments = '/d /s /c ""{0}" {1}"' -f $PowerShell, $Arguments
+$Action = New-ScheduledTaskAction -Execute $Cmd -Argument $CmdArguments -WorkingDirectory $Root
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
 $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
 $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -30,30 +30,30 @@ if ($Existing) {
         $ExistingArguments = [string]$ExistingAction.Arguments
         $SameRepo = $ExistingArguments.IndexOf($Launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0
         $SameExecutable = $false
-        try { $SameExecutable = [IO.Path]::GetFullPath([string]$ExistingAction.Execute).Equals($PowerShell, [StringComparison]::OrdinalIgnoreCase) }
-        catch { $SameExecutable = $false }
+        try {
+            $ExistingExe = [IO.Path]::GetFullPath([string]$ExistingAction.Execute)
+            $SameExecutable = $ExistingExe.Equals($PowerShell, [StringComparison]::OrdinalIgnoreCase)
+            $CmdPrefix = '/d /s /c ""' + $PowerShell + '" '
+            if ($ExistingExe.Equals($Cmd, [StringComparison]::OrdinalIgnoreCase) -and
+                $ExistingArguments.StartsWith($CmdPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+                $ExistingArguments.EndsWith('"')) {
+                $SameExecutable = $true
+                $ExistingArguments = $ExistingArguments.Substring($CmdPrefix.Length, $ExistingArguments.Length - $CmdPrefix.Length - 1)
+            }
+        } catch { $SameExecutable = $false }
         $SameWorkingDirectory = $false
         try { $SameWorkingDirectory = [IO.Path]::GetFullPath([string]$ExistingAction.WorkingDirectory).Equals($Root, [StringComparison]::OrdinalIgnoreCase) }
         catch { $SameWorkingDirectory = $false }
-        $TargetMatch = $false
-        if ($Target -eq 'home-mcp') {
-            # A launcher created before target selection is the legacy home target.
-            $TargetMatch = ($ExistingArguments -notmatch '(?i)(?:^|\s)-Target\s+aoitalk(?:\s|$)') -and
-                ($ExistingArguments -notmatch '(?i)(?:^|\s)-(?:TunnelId|Alias|RuntimeKeyEnv)\s')
-        } else {
-            $TargetMatch = ($ExistingArguments -match '(?i)(?:^|\s)-Target\s+aoitalk(?:\s|$)') -and
-                ($ExistingArguments -notmatch '(?i)(?:^|\s)-(?:TunnelId|Alias|RuntimeKeyEnv)\s')
-        }
+        # Only accept the canonical home action or its explicit legacy home target.
+        $ExpectedPrefix = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Watch' -f $Launcher
+        $TargetMatch = $ExistingArguments.Equals($ExpectedPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            $ExistingArguments.Equals(($ExpectedPrefix + ' -Target home-mcp'), [StringComparison]::OrdinalIgnoreCase)
         if ($SameRepo -and $SameExecutable -and $SameWorkingDirectory -and $TargetMatch) { $SameTarget = $true; break }
     }
     if (-not $SameTarget) { throw 'An existing task with this name does not match this repository and target; it was left untouched.' }
     Stop-ScheduledTask -TaskName $TaskName
 }
-$Description = if ($Target -eq 'aoitalk') {
-    'Start the dedicated AoiTalk MCP plugin at user logon and monitor/reconnect its Secure MCP Tunnel. Credentials are read from the repository .env.'
-} else {
-    'Start Home MCP Gateway at user logon and monitor/reconnect the Secure MCP Tunnel every 30 seconds. Credentials are read from the repository .env.'
-}
+$Description = 'Start Home MCP Gateway at user logon and monitor/reconnect the Secure MCP Tunnel every 30 seconds. Credentials are read from the repository .env.'
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description $Description -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName, State

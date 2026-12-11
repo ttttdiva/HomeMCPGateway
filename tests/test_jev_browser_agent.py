@@ -262,6 +262,36 @@ class JevClientTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+    async def test_browser_context_enrichment_respects_request_budget(self):
+        captured = {}
+        async def handle(request):
+            payload = json.loads(request.content)
+            captured.update(payload)
+            options = payload["questions"]["target"]["criteria"]
+            return httpx.Response(200, json={
+                "model": "jev-1.13.0",
+                "answers": {"target": {"type": "choice", "choice": "e1",
+                    "confidence": 0.99, "probabilities": {key: float(key == "e1") for key in options}}},
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            })
+        client = JevDecisionClient(api_key="unit-test-key", transport=httpx.MockTransport(handle))
+        candidates = {"e1": {"label": "Save", "structural_context": [{"label": "Billing"}]},
+                      "e2": {"label": "Save", "structural_context": [{"label": "Shipping"}]}}
+        async with client:
+            await client.choose(state={}, instruction="Save Billing", candidates=candidates,
+                                decision_kind="browser_dom")
+            target = captured["questions"]["target"]
+            self.assertEqual(target["criteria"]["e1"]["structural_context"][0]["label"], "Billing")
+            self.assertIn("structural_context", target["instructions"]["browser_match"])
+            with mock.patch.object(jev_module, "MAX_REQUEST_BYTES", len(jev_module._encoded(captured)) - 20):
+                await client.choose(state={}, instruction="Save Billing", candidates=candidates,
+                                    decision_kind="browser_dom")
+            target = captured["questions"]["target"]
+            self.assertEqual(set(target["criteria"]), {"e1", "e2", "none"})
+            self.assertNotIn("structural_context", target["criteria"]["e1"])
+            self.assertIn("structural_context", candidates["e1"])
+
+
 class HostChoiceValidationTests(unittest.TestCase):
     def test_host_revalidation_rejects_stale_and_low_confidence_choice(self):
         choice = JevChoice(
@@ -715,6 +745,11 @@ class BrowserAgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(result["reason"], "jev_low_confidence")
                 self.assertEqual(len(ambiguous.seen[0]["candidates"]), 2)
+                self.assertEqual(
+                    [item["structural_context"] for item in ambiguous.seen[0]["candidates"].values()],
+                    [[{"role": "region", "label": "AoiDots composer"}],
+                     [{"role": "region", "label": "Chat composer"}]],
+                )
                 self.assertEqual(await page.locator("#aoi").input_value(), "")
                 self.assertEqual(await page.locator("#chat").input_value(), "")
 
@@ -754,6 +789,31 @@ class BrowserAgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(by_css_scope["status"], "steps_completed")
                 self.assertEqual(await page.locator("#chat").input_value(), "css-selected")
+        finally:
+            await browser_qa.browser_close(sid)
+
+    async def test_context_uses_structural_names_not_form_or_hidden_values(self):
+        started = await browser_qa.browser_start(headless=True, browser_type="chromium", channel="msedge")
+        sid = started["session_id"]
+        try:
+            async with browser_qa._session(sid) as session:
+                page = session["page"]
+                await page.set_content("""<form><fieldset><legend>Billing
+                    <span style="display:none">HIDDEN-CANARY</span>
+                    <span contenteditable="true">EDIT-CANARY</span></legend>
+                    <input type="password" value="VALUE-CANARY">
+                    <button type="button">Save</button>
+                    <p>UNRELATED-CANARY</p>
+                    </fieldset></form>
+                    <section aria-labelledby="shipping"><h2 id="shipping">Shipping</h2>
+                    <button type="button">Save</button></section>""")
+                _, candidates, _ = await browser_agent._observe_candidates(page, "click")
+                buttons = [item for item in candidates.values() if item["tag"] == "button"]
+                self.assertEqual([item["structural_context"] for item in buttons],
+                    [[{"role": "fieldset", "label": "Billing"}],
+                     [{"role": "section", "label": "Shipping"}]])
+                for canary in ("HIDDEN-CANARY", "EDIT-CANARY", "VALUE-CANARY", "UNRELATED-CANARY"):
+                    self.assertNotIn(canary, json.dumps(buttons))
         finally:
             await browser_qa.browser_close(sid)
 

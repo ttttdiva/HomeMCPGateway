@@ -67,34 +67,83 @@ def is_direct_official_codex_command(command: str | list[str]) -> bool:
     return _direct_official_codex_kind(command) is not None
 
 
-def apply_codex_temp_default(command: str | list[str], cwd: str, job_id: str,
-                             explicit: Mapping[str, Any] | None,
-                             child: dict[str, Any]) -> dict[str, Any]:
-    """Set per-job defaults only for recognizable direct official Codex argv."""
-    if not is_direct_official_codex_command(command):
-        return {}
+def _apply_agent_temp_default(provider: str, cwd: str, job_id: str,
+                              explicit: Mapping[str, Any] | None,
+                              child: dict[str, Any]) -> dict[str, Any]:
+    """Assign only unspecified temp variables, without changing cwd or permissions."""
     names = {str(k).upper() for k in (explicit or {})}
     missing = {"TEMP", "TMP", "TMPDIR"} - names
     if not missing:
         return {}
     working = Path(cwd)
     root = next((p for p in (working, *working.parents) if (p / ".git").exists()), None)
-    # Non-repository work is legitimate. Keep its cwd unchanged and own its
-    # temporary output in the Gateway repository instead of shared/home Temp.
+    # Preserve the existing owned Gateway fallback for legitimate non-repo work.
     root = root if root is not None and working.is_dir() else _GATEWAY_REPO_ROOT
-    destination = root / ".runtime" / "codex-job-temp" / job_id
+
+    def prepare(base: Path) -> Path:
+        target = base / ".runtime" / f"{provider}-job-temp" / job_id
+        # An automatic default must not accidentally follow a redirected runtime
+        # directory out of the selected root. Explicit env paths remain untouched.
+        try:
+            within_root = target.resolve().is_relative_to(base.resolve())
+        except RuntimeError as exc:
+            raise OSError("automatic temporary directory could not be resolved") from exc
+        if not within_root:
+            raise OSError("automatic temporary directory resolves outside its root")
+        target.mkdir(parents=True, exist_ok=True)
+        return target
     try:
-        destination.mkdir(parents=True, exist_ok=True)
+        destination = prepare(root)
     except OSError:
         if root == _GATEWAY_REPO_ROOT:
             raise
-        destination = _GATEWAY_REPO_ROOT / ".runtime" / "codex-job-temp" / job_id
-        destination.mkdir(parents=True, exist_ok=True)
+        destination = prepare(_GATEWAY_REPO_ROOT)
     for key in list(child):
         if str(key).upper() in missing:
             del child[key]
     child.update({name: str(destination) for name in missing})
-    return {"codex_temp_default": str(destination)}
+    return {f"{provider}_temp_default": str(destination)}
+
+
+def apply_codex_temp_default(command: str | list[str], cwd: str, job_id: str,
+                             explicit: Mapping[str, Any] | None,
+                             child: dict[str, Any]) -> dict[str, Any]:
+    """Use the same direct-launch recognition as the existing Codex adapter."""
+    if not _is_codex_launch(command, child):
+        return {}
+    return _apply_agent_temp_default("codex", cwd, job_id, explicit, child)
+
+
+def _is_claude_temp_launch(command: str | list[str]) -> bool:
+    # This classification is exclusively for temporary paths, not authorization.
+    # Do not reinterpret compound shell scripts or arbitrary wrappers.
+    if isinstance(command, str):
+        if re.search(r'[\r\n%!^]', command):
+            return False
+        quoted = False
+        for character in command:
+            if character == '"':
+                quoted = not quoted
+            elif not quoted and character in '&|<>()':
+                return False
+        if quoted:
+            return False
+        tokens = re.findall(r'"[^"]*"|[^\s"]+', command.strip())
+        if not tokens or ''.join(tokens).count('"') != command.count('"'):
+            return False
+        command = [token[1:-1] if token.startswith('"') else token for token in tokens]
+    if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
+        return False
+    return ntpath.basename(command[0]).casefold() in {"claude", "claude.exe", "claude.cmd", "claude.bat"}
+
+
+def apply_claude_temp_default(command: str | list[str], cwd: str, job_id: str,
+                              explicit: Mapping[str, Any] | None,
+                              child: dict[str, Any]) -> dict[str, Any]:
+    """Default direct Claude Code jobs to their own temporary directory."""
+    if not _is_claude_temp_launch(command):
+        return {}
+    return _apply_agent_temp_default("claude", cwd, job_id, explicit, child)
 
 
 CODEX_WINDOWSAPPS_POLICY_ENV = "HOME_MCP_CODEX_WINDOWSAPPS_POLICY"

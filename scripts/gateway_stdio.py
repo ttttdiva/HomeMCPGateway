@@ -23,8 +23,9 @@ if profile:
     os.environ.clear()
     os.environ.update(environment)
 else:
-    for name in ("CONTROL_PLANE_API_KEY", "OPENAI_ADMIN_KEY", "HOME_MCP_AOITALK_RUNTIME_API_KEY"):
-        os.environ.pop(name, None)
+    for name in tuple(os.environ):
+        if name in {"CONTROL_PLANE_API_KEY", "OPENAI_ADMIN_KEY"} or name.endswith("_RUNTIME_API_KEY"):
+            os.environ.pop(name, None)
     from home_mcp_gateway.server import main
 
 if __name__ == "__main__":

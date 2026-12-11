@@ -27,7 +27,12 @@ dev = [
 
 [project.scripts]
 home-mcp-gateway = "home_mcp_gateway.server:main"
-aoitalk-plugin = "home_mcp_gateway.aoitalk_plugin_server:main"
 
 [tool.setuptools.packages.find]
 include = ["home_mcp_gateway*"]
+
+[tool.setuptools.package-data]
+"home_mcp_gateway" = ["vendor/cua_driver/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

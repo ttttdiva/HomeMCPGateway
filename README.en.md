@@ -2,13 +2,14 @@
 
 # Home MCP Gateway
 
-**A tunnel MCP server that lets cloud AI (ChatGPT / Claude Code and claude.ai / Muse) operate a Windows workspace through MCP tools.** (It also works for operating your own PC at home.)
+**A tunnel MCP server that lets cloud AI (ChatGPT / Claude Duet / Claude Code / claude.ai / Muse / Gemini) operate a Windows workspace through MCP tools.** (It also works for operating your own PC at home.)
 
-The PC runs one Gateway (93 tools), and each AI service registers it as its own connector (plugin). No inbound ports need to be opened.
+The PC runs one Gateway (96 tools), and each AI service registers it as its own connector (plugin). No inbound ports need to be opened.
 
 ```text
 ChatGPT        ── OpenAI Secure MCP Tunnel ──┐
-Claude Code ─┐                               ├─> Home MCP Gateway ─> Windows
+Claude Duet ─┐
+Claude Code ─┤                               ├─> Home MCP Gateway ─> Windows
 claude.ai   ─┴─ HTTPS (e.g. Cloudflare Tunnel)┤   (files / commands / browser /
 Muse           ── HTTPS (e.g. Cloudflare Tunnel)┘    desktop / Git / Android ...)
 ```
@@ -60,7 +61,9 @@ Uses OpenAI Secure MCP Tunnel (requires a workspace with Developer mode).
 
 For a one-off manual connection use `.\scripts\connect_tunnel.ps1`; to restart use `Restart-Gateway.bat`.
 
-## Gemini / Muse / Claude Code (cloud)
+## Gemini / Muse / Claude Duet / Claude Code (cloud)
+
+Claude Duet can use the registered Claude custom connector to call Gateway tools directly. No separate application or repository is required.
 
 No separate infrastructure repository is required. Select only the services you want:
 
@@ -77,20 +80,15 @@ Use `-DdnsHost mcp.example.com` or `-PublicOrigin https://mcp.example.com` for a
 | Task name | Client | Local |
 | --- | --- | --- |
 | `80_HomeMCPGateway - ChatGPT` | ChatGPT | tunnel-client |
-| `80_HomeMCPGateway - Claude Code` | Claude Code / claude.ai | `127.0.0.1:8766` |
+| `80_HomeMCPGateway - Claude Code` | Claude Duet / Claude Code / claude.ai | `127.0.0.1:8766` |
 | `80_HomeMCPGateway - Muse` | Muse | `127.0.0.1:8765` |
 | `80_HomeMCPGateway - Gemini` | Gemini Tasks | `127.0.0.1:8767` |
 
 After changing code or `.env`, restart the relevant task with `Stop-ScheduledTask` → `Start-ScheduledTask`, then refresh the tool list on the AI side.
 
-## AoiTalk integration (optional)
-
-Only if you use AoiTalk: a dedicated MCP (35 tools) can be exposed over a separate Tunnel (`connect_tunnel.ps1 -Target aoitalk`). It is not part of the generic Gateway. See [AoiTalk dedicated MCP](docs/aoitalk-plugin.md).
-
 ## More docs
 
 - [Codex launch and WindowsApps handling](docs/codex-app-server.md) — Codex started by the Gateway runs with full access and inherits the full environment
-- [Long-running job dispatcher / supervisor](docs/work-dispatcher.md), [resource queue](docs/resource-queue.md)
 - [Muse Workspace MCP](docs/muse-workspace-mcp.md) — a separate server that exposes only registered worktrees to Muse
 
 ## Troubleshooting
@@ -105,3 +103,7 @@ Only if you use AoiTalk: a dedicated MCP (35 tools) can be exposed over a separa
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+## fastsh integration
+
+The optional resident fastsh runtime exposes `fastsh_run`, `fastsh_run_batch`, and `fastsh_session`. Configure `HOME_MCP_FASTSH_ENABLED` and `HOME_MCP_FASTSH_PATH` as needed.

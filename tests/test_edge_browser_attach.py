@@ -454,7 +454,7 @@ class ExistingEdgeAttachTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(expected <= {tool.name for tool in gateway_tools})
         self.assertTrue(expected <= {tool.name for tool in jev_tools})
 
-    async def test_jev_direct_element_tools_guard_owned_selection_and_url(self):
+    async def test_jev_direct_element_tools_guard_selected_tab_and_url(self):
         attached = await browser_qa.browser_attach_edge()
         sid = attached["session_id"]
         existing_handle = attached["tabs"][0]["tab_handle"]
@@ -463,19 +463,25 @@ class ExistingEdgeAttachTests(unittest.IsolatedAsyncioTestCase):
         page = browser_qa._SESSIONS[sid]["page"]
         page.keyboard = SimpleNamespace(press=AsyncMock(), insert_text=AsyncMock())
         with patch.object(browser_qa, "_filtered_element_locator", return_value=target) as locator:
-            calls = (
-                (browser_qa.browser_click, {"selector": "button", "guard_url_prefix": "https://example.test"}, "browser_click_tab_not_owned"),
-                (browser_qa.browser_fill, {"selector": "textarea", "value": "fill-canary", "guard_url_prefix": "https://example.test"}, "browser_fill_tab_not_owned"),
-                (browser_qa.browser_keyboard, {"key": "Enter", "guard_url_prefix": "https://example.test"}, "browser_keyboard_tab_not_owned"),
-                (browser_qa.browser_find, {"selector": "button", "guard_url_prefix": "https://example.test"}, "browser_find_tab_not_owned"),
-            )
-            for tool, arguments, reason in calls:
-                with self.subTest(tool=tool.__name__), self.assertRaisesRegex(ValueError, reason):
-                    await tool(session_id=sid, **arguments)
-            locator.assert_not_called()
-            target.click.assert_not_awaited()
-            target.fill.assert_not_awaited()
-            page.keyboard.press.assert_not_awaited()
+            page.url = "https://example.test/start"
+            page.visibility_state = "hidden"
+            existing_url = page.url
+            self.assertTrue((await browser_qa.browser_click(sid, "button", guard_url=existing_url))["executed"])
+            target.click.assert_awaited_once()
+            self.assertEqual(page.bring_to_front_calls, 1)
+            self.assertTrue((await browser_qa.browser_fill(sid, "textarea", "fixture", verify_value=False, guard_url=existing_url))["executed"])
+            target.fill.assert_awaited_once()
+            self.assertTrue((await browser_qa.browser_keyboard(sid, key="Enter", guard_url=existing_url))["sent"])
+            page.keyboard.press.assert_awaited_once_with("Enter")
+            self.assertEqual((await browser_qa.browser_find(sid, "button", guard_url=existing_url))["count"], 1)
+            with self.assertRaisesRegex(ValueError, "browser_click_url_mismatch"):
+                await browser_qa.browser_click(sid, "button", guard_url="https://other.test/")
+            with self.assertRaisesRegex(ValueError, "browser_click_url_guard_required"):
+                await browser_qa.browser_click(sid, "button")
+            self.assertEqual(self.context.new_page_calls, 0)
+            locator.reset_mock()
+            target.click.reset_mock()
+            target.fill.reset_mock()
 
             opened = await browser_qa.browser_open_tab(sid)
             owned_handle = opened["tab_handle"]
@@ -789,6 +795,7 @@ class ExistingEdgeAttachTests(unittest.IsolatedAsyncioTestCase):
                 "selected_tab_handle": handle,
                 "owned_tab_handles": {handle},
                 "owned_tab_pages": {handle: fake_page},
+                "tab_pages": {handle: fake_page},
             }
 
         with patch.object(browser_qa, "_session", side_effect=fake_session):

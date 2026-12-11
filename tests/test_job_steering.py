@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import uuid
 
 from home_mcp_gateway import job_steering as mailbox, jobs
-from home_mcp_gateway.work_dispatcher_codex import APP_SERVER_TRANSPORT
+from home_mcp_gateway.codex_job import APP_SERVER_TRANSPORT
 
 
 class MailboxTests(unittest.TestCase):
@@ -127,7 +127,7 @@ class PublicSteerTests(MailboxTests):
                         "request_fingerprint": "c" * 64}
         self.metadata = {"job_id": self.job_id, "status": "running", "pid": 111, "process_create_time": 1.0,
                          "worker_pid": 222, "worker_create_time": 2.0, "started_at": time.time(),
-                         "transport": APP_SERVER_TRANSPORT, "dispatcher_binding": self.binding,
+                         "transport": APP_SERVER_TRANSPORT, "dispatcher_binding": None,
                          "app_server": {"input_text": "private initial input"},
                          "app_server_runtime": {"connection_id": "private-connection", "connection_state": "connected",
                                                 "thread_id": "private-thread", "current_turn_id": "turn-1", "journal_path": "private-journal"}}
@@ -136,11 +136,10 @@ class PublicSteerTests(MailboxTests):
         self.env_patch.start()
         self.identity_patch = patch.object(jobs, "identity", return_value="alive")
         self.identity_patch.start()
-        self.guard_patch = patch("home_mcp_gateway.work_dispatcher_codex.steer_guard", return_value="open")
-        self.guard = self.guard_patch.start()
+        self.guard = Mock()
+        self.guard.steer.return_value = "open"
 
     def tearDown(self):
-        self.guard_patch.stop()
         self.identity_patch.stop()
         self.env_patch.stop()
         super().tearDown()
@@ -169,9 +168,11 @@ class PublicSteerTests(MailboxTests):
         self.metadata["app_server_runtime"]["current_turn_id"] = None
         self.save()
         self.assertEqual(jobs.job_steer(self.job_id, "turn-1", "text", "key")["error"], "no_active_turn")
-        self.guard.return_value = "mismatch"
-        self.assertEqual(jobs.job_steer_status(self.job_id, "key")["error"], "steer_identity_mismatch")
-        self.guard.assert_called_with(self.binding, self.metadata, require_running=False)
+        self.metadata["dispatcher_binding"] = self.binding
+        self.save()
+        self.guard.steer.return_value = "mismatch"
+        self.assertEqual(jobs.job_steer_status_internal(self.job_id, "key", guard=self.guard)["error"], "steer_identity_mismatch")
+        self.guard.steer.assert_called_with(self.binding, self.metadata, require_running=False)
 
     def test_exec_unsupported_metadata_identity_and_pending_bound(self):
         self.metadata.pop("transport")
@@ -264,6 +265,8 @@ class LaunchCompatibilityTests(unittest.TestCase):
     def test_pinned_appserver_launch_idempotency_and_public_projection(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            (root / ".git").mkdir()
+            (root / "pwsh.exe").write_bytes(b"synthetic shell candidate")
             node = root / "node.exe"
             node.touch()
             entry = root / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
@@ -284,7 +287,8 @@ class LaunchCompatibilityTests(unittest.TestCase):
                 jobs._save(directory / "metadata.json", metadata)
             args = dict(cwd=str(root), runtime_dir=str(root), idempotency_key=key, request_fingerprint="b" * 64,
                         dispatcher_binding=binding, transport=APP_SERVER_TRANSPORT, app_server=spec)
-            with patch.dict(os.environ, {"HOME_MCP_CODEX_APP_SERVER_ENABLED": "1"}), \
+            with patch.dict(os.environ, {"HOME_MCP_CODEX_APP_SERVER_ENABLED": "1", "PATH": str(root)}), \
+                 patch("home_mcp_gateway.git_qa.git_status", return_value={}), \
                  patch("home_mcp_gateway.windows_job_launch.launch", side_effect=fake_launch) as launch:
                 first = jobs.job_start(command, **args)
                 second = jobs.job_start(command, **args)
@@ -292,6 +296,12 @@ class LaunchCompatibilityTests(unittest.TestCase):
                 self.assertEqual(launch.call_count, 1)
                 changed = dict(spec, input_text="different private input")
                 self.assertEqual(jobs.job_start(command, **{**args, "app_server": changed})["error"], "idempotency_conflict")
+                with patch.dict(os.environ, {"HOME_MCP_CODEX_APP_SERVER_ENABLED": "0"}):
+                    self.assertEqual(jobs.job_start(command, **args)["error"], "app_server_disabled")
+                node.unlink()
+                self.assertEqual(jobs.job_start(command, **args)["error"], "invalid_app_server_spec")
+                self.assertEqual(jobs.job_status(job_id, str(root))["exit_code"], 0)
+                launch.assert_called_once()
             self.assertNotIn("input_text", first["app_server"])
             raw = jobs._read(root / "jobs" / job_id / "metadata.json")
             self.assertEqual(raw["app_server"], spec)

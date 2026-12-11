@@ -105,18 +105,39 @@ def test_registry_rejects_main_worktree_path_and_wrong_worktree_shape(snapshot_e
         assert_error_code(lambda: invoke(service, "list_workspaces"), "workspace")
 
 
-def test_registry_accepts_real_linked_task_worktree_as_read_only_metadata(snapshot_env):
-    # This test does not write to the task worktree. It only proves that the
-    # linked-worktree shape can be recognized by registration validation.
-    current_worktree = Path(__file__).resolve().parents[2]
-    git_file = current_worktree / ".git"
-    if not git_file.is_file():
-        pytest.fail("test worktree must be a linked worktree with a .git file")
-    entry = make_entry("linked", current_worktree, kind="worktree", writable=False)
-    write_registry(snapshot_env["registry"], [entry], "linked")
-    service = make_service(snapshot_env["registry"], snapshot_env["audit"])
-    listing = _result_text(invoke(service, "list_workspaces"))
-    assert "linked" in listing
+def test_registry_accepts_real_linked_task_worktree_as_read_only_metadata(snapshot_env, tmp_path):
+    import shutil
+    from conftest import run_hidden
+    from muse_workspace_mcp import registry as registry_module
+
+    if shutil.which("git") is None:
+        pytest.skip("git is unavailable")
+    dev_root = tmp_path / "Dev"
+    repo = dev_root / "repo"
+    repo.mkdir(parents=True)
+    worktree = repo / ".worktrees" / "muse-linked"
+
+    def git(*args):
+        return run_hidden(["git", *args], check=True, capture_output=True, cwd=repo)
+
+    git("init", "--quiet")
+    (repo / "README.md").write_text("test\n", encoding="utf-8")
+    git("add", "README.md")
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "initial")
+    git("worktree", "add", "--quiet", "-b", "muse-linked", str(worktree), "HEAD")
+    previous_dev_root = registry_module.current_dev_root()
+    try:
+        registry_module.configure_dev_root(dev_root)
+        assert (worktree / ".git").is_file()
+        entry = make_entry("linked", worktree, kind="worktree", writable=False)
+        write_registry(snapshot_env["registry"], [entry], "linked")
+        service = make_service(snapshot_env["registry"], snapshot_env["audit"])
+        listing = _result_text(invoke(service, "list_workspaces"))
+        assert "linked" in listing
+    finally:
+        registry_module.configure_dev_root(previous_dev_root)
+        git("worktree", "remove", "--force", str(worktree))
+        git("branch", "-D", "muse-linked")
 
 
 def test_registry_file_is_reloaded_after_unregister_without_restart(snapshot_env):

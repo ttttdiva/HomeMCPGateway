@@ -11,8 +11,8 @@ import pytest
 from home_mcp_gateway import edge_cdp_broker as broker
 
 
-EXPECTED_PIPE_PREFIX = r"\\.\pipe\LOCAL\AoiTalk.BrowserBroker."
-EXPECTED_APP_DIRECTORY = Path("AoiTalk") / "browser-broker"
+EXPECTED_PIPE_PREFIX = r"\\.\pipe\LOCAL\HomeMCPGateway.BrowserBroker."
+EXPECTED_APP_DIRECTORY = Path("HomeMCPGateway") / "browser-broker"
 BROWSER_WS = "ws://127.0.0.1:54123/123e4567e89b12d3a456426614174000"
 
 
@@ -27,7 +27,7 @@ def _write_control_files(local_app_data: Path, pipe: str | None = None, key: byt
     return paths
 
 
-def test_paths_match_aoi_talk_broker_location_and_filenames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_paths_match_default_broker_location_and_filenames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     paths = broker._paths()
 
@@ -37,7 +37,7 @@ def test_paths_match_aoi_talk_broker_location_and_filenames(tmp_path: Path, monk
     assert paths.state_file == tmp_path / EXPECTED_APP_DIRECTORY / "connection-state.json"
 
 
-def test_pipe_suffix_and_name_match_aoi_talk_contract(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def test_pipe_suffix_and_name_match_per_user_contract(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("USERDOMAIN", "ExampleDomain")
     monkeypatch.setenv("USERNAME", "ExampleUser")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
@@ -53,9 +53,9 @@ def test_pipe_suffix_and_name_match_aoi_talk_contract(monkeypatch: pytest.Monkey
     "value",
     [
         "ws://127.0.0.1:54123/123e4567e89b12d3a456426614174000",
-        r"\\remote\pipe\LOCAL\AoiTalk.BrowserBroker.user",
-        r"\\.\pipe\LOCAL\AoiTalk.BrowserBroker.other-user",
-        r"\\.\pipe\OTHER\AoiTalk.BrowserBroker.user",
+        r"\\remote\pipe\LOCAL\HomeMCPGateway.BrowserBroker.user",
+        r"\\.\pipe\LOCAL\HomeMCPGateway.BrowserBroker.other-user",
+        r"\\.\pipe\OTHER\HomeMCPGateway.BrowserBroker.user",
         "x" * 241,
     ],
     ids=["url", "remote_pipe", "other_user", "wrong_namespace", "oversized"],
@@ -348,3 +348,25 @@ def test_client_module_has_no_broker_server_or_edge_launcher():
         assert f"class {symbol}" not in source
     assert "multiprocessing.connection.Listener" not in source
     assert "subprocess" not in source
+
+
+def test_explicit_broker_configuration_is_strict_and_per_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    directory = tmp_path / "trusted"
+    monkeypatch.setenv("HOME_MCP_EDGE_BROKER_DIR", str(directory))
+    monkeypatch.setenv("HOME_MCP_EDGE_BROKER_PIPE_NAMESPACE", "Custom.BrowserBroker")
+    assert broker._paths().directory == directory
+    assert broker._pipe_address() == r"\\.\pipe\LOCAL\Custom.BrowserBroker." + broker._user_pipe_suffix()
+    paths = broker._paths()
+    paths.directory.mkdir()
+    paths.control_file.write_text(json.dumps({"version": 1, "pipe": broker._pipe_address()}), encoding="utf-8")
+    paths.authkey_file.write_bytes(b"k" * 32)
+    assert broker._read_control_config() == (broker._pipe_address(), b"k" * 32)
+    with pytest.raises(broker.EdgeBrokerError):
+        broker._validate_pipe_address(r"\\.\pipe\LOCAL\Custom.BrowserBroker.other")
+    monkeypatch.setenv("HOME_MCP_EDGE_BROKER_PIPE_NAMESPACE", r"bad\namespace")
+    with pytest.raises(broker.EdgeBrokerError):
+        broker._pipe_address()
+    monkeypatch.setenv("HOME_MCP_EDGE_BROKER_DIR", "relative")
+    with pytest.raises(broker.EdgeBrokerError):
+        broker._paths()

@@ -73,7 +73,7 @@ def parse_appserver_journal(data: bytes, spec: dict[str, Any], expected_thread_i
 
     try:
         # Reuse the admission validator: the verifier must never broaden policy.
-        from .work_dispatcher_codex import validate_app_server_spec
+        from .codex_job import validate_app_server_spec
         pinned = validate_app_server_spec(spec)
         base["spec_digest"] = _digest(pinned)
     except (ValueError, TypeError, UnicodeError, RecursionError):

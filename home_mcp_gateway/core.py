@@ -142,13 +142,14 @@ def system_info() -> dict[str, Any]:
 
     # Report the implementation actually imported by this serving process,
     # not a fresh child interpreter or a version string read from disk.
-    from . import desktop
+    from . import desktop, fastsh_runtime
     return {
         "gateway": {"pid": os.getpid(), "started_at": psutil.Process().create_time(),
                     "repository_root": str(Path(__file__).resolve().parents[1]),
                     "desktop_implementation": desktop.IMPLEMENTATION,
                     "desktop_tools": [tool.__name__ for tool in desktop.TOOLS],
-                    "uia_backend": desktop.desktop_uia.BACKEND},
+                    "uia_backend": desktop.desktop_uia.BACKEND,
+                    "fastsh": fastsh_runtime.fastsh_status()},
         "hostname": socket.gethostname(),
         "platform": platform.platform(),
         "os": os.name,
@@ -698,6 +699,7 @@ def _enumerate_rg_files(
     command: list[str],
     max_files: int,
     deadline: float,
+    cwd: Path | None = None,
 ) -> tuple[list[str], bool, bool, int | None, bool]:
     """Enumerate at most ``max_files`` paths with one bounded rg walk."""
 
@@ -712,6 +714,7 @@ def _enumerate_rg_files(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        cwd=str(cwd) if cwd is not None else None,
         **kwargs,
     )
     windows_job = _create_windows_job(process)
@@ -816,6 +819,7 @@ def _run_rg_stream(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        cwd=str(root_path),
         **kwargs,
     )
     windows_job = _create_windows_job(process)
@@ -877,7 +881,7 @@ def _run_rg_stream(
             total_matches += 1
             if len(results) < result_limit:
                 results.append({
-                    "path": _rg_json_text(data.get("path", {})),
+                    "path": str(root_path / _rg_json_text(data.get("path", {}))),
                     "line": int(data.get("line_number") or 0),
                     "text": _rg_json_text(data.get("lines", {})).rstrip("\r\n"),
                 })
@@ -975,7 +979,7 @@ def _rg_files_command(rg: str, root_path: Path, file_glob: str) -> list[str]:
         file_glob,
         *_rg_exclude_args(),
         "--",
-        str(root_path),
+        ".",
     ]
 
 
@@ -1137,6 +1141,7 @@ def search_text(
                 _rg_files_command(rg, root_path, file_glob),
                 file_limit,
                 deadline,
+                cwd=root_path,
             )
         except OSError:
             enumeration_error = True
@@ -1182,7 +1187,7 @@ def search_text(
         return result
 
     command = [
-        *_rg_search_command(rg, query, file_glob, case_sensitive, [str(root_path)]),
+        *_rg_search_command(rg, query, file_glob, case_sensitive, ["."]),
     ]
 
     try:

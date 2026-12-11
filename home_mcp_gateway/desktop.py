@@ -24,7 +24,7 @@ from PIL import Image, ImageGrab
 import psutil
 
 from .qa_common import image_result
-from . import desktop_input, desktop_uia
+from . import desktop_input, desktop_uia, cua_backend
 
 
 def _user32():
@@ -709,7 +709,7 @@ def desktop_observe(
 def _action_response(result: dict, *, observe_after: bool, with_uia: bool) -> dict | CallToolResult:
     """Input acceptance and the next observation are not goal verification."""
     result = {**result, "execution_status": "accepted",
-              "verification": {"status": "unknown", "kind": "application_effect"},
+              "verification": result.get("verification", {"status": "unknown", "kind": "application_effect"}),
               "retry_policy": "observe_before_retry"}
     if not observe_after:
         return result
@@ -766,14 +766,21 @@ def desktop_act(
     window: str | None = None,
     coordinate_space: Literal["screen", "window", "normalized"] = "screen",
     modifiers: list[str] | None = None,
+    delivery_mode: Literal["background", "foreground", "legacy"] = "background",
 ) -> dict[str, Any] | CallToolResult:
-    """Interact with the connected Windows workspace GUI. Mouse/keyboard always use SendInput.
+    """Interact with the connected Windows workspace GUI. Explicit window actions use Cua Driver when installed.
+
+    Background is the default; Cua never silently raises a window. If the driver
+    refuses background delivery, re-observe and choose foreground only when
+    visible control is authorized. 'legacy' explicitly uses the former SendInput
+    route (including physical cursor movement). Desktop-scope actions and explicit
+    activate/restore/UIA operations retain their existing semantics.
 
     Typical loop: desktop_observe(window="App") -> look at the PNG -> desktop_act(...)
     -> desktop_observe again to verify. Input acceptance is not task completion.
 
     Target: window="Title or process" (e.g. "Blender", "pid:1234", "hwnd:0x1A2B") or hwnd
-    restores/activates that window before input. Pass observation_id from the observe you
+    selects an exact window. Only explicit foreground/legacy operations may activate it. Pass observation_id from the observe you
     are reading coordinates from to reject stale geometry. Omit both for the current desktop.
 
     Coordinates x/y/end_x/end_y depend on coordinate_space:
@@ -893,13 +900,88 @@ def desktop_act(
                 if uia_action == "focus":
                     desktop_input.activate(user, hwnd)
                     _identity(user, hwnd, info["pid"], info)
-                result = desktop_uia.request(dict(mode="act", hwnd=hwnd, expected_pid=info["pid"],
-                    runtime_id=element["runtime_id"], role=element["role"], automation_id=element["automation_id"],
-                    name=element["name"], process_id=element["process_id"],
-                    native_hwnd=element["native_hwnd"], action=uia_action, text=text,
-                    max_depth=snapshot["max_depth"], max_nodes=snapshot["max_nodes"]))
+                binary = cua_backend.executable() if delivery_mode != "legacy" else None
+                if binary and uia_action in ("invoke", "set_value"):
+                    if uia_action not in element.get("actions", []):
+                        raise ValueError("UIA pattern is not supported by this observed element")
+                    def validate():
+                        after = _identity(user, hwnd, info["pid"], info)
+                        if after["bounds"] != info["bounds"]:
+                            raise ValueError("stale_observation: window moved")
+                        desktop_uia.request(dict(mode="validate", hwnd=hwnd, expected_pid=info["pid"],
+                            runtime_id=element["runtime_id"], role=element["role"], automation_id=element["automation_id"],
+                            name=element["name"], process_id=element["process_id"], native_hwnd=element["native_hwnd"],
+                            max_depth=snapshot["max_depth"], max_nodes=snapshot["max_nodes"]))
+                    b = element["bounds"]
+                    target = {"rect": [b["left"], b["top"], b["right"], b["bottom"]],
+                              "type": element["role"], "label": element["name"]}
+                    try:
+                        with cua_backend.Driver(binary) as driver:
+                            result = cua_backend.perform(driver, pid=info["pid"], hwnd=hwnd,
+                                action="click" if uia_action == "invoke" else "set_value",
+                                target=target, text=text, delivery_mode=delivery_mode, validate=validate)
+                    except cua_backend.CuaError as exc:
+                        return {"ok": False, "action": action, "backend": "CuaDriver", "code": exc.code,
+                                "delivery_mode": delivery_mode, "execution_status": "unknown" if exc.uncertain else "refused",
+                                "verification": {"status": "unknown"}, "retry_policy": "observe_before_retry",
+                                "hwnd": hwnd, "target_pid": info["pid"]}
+                else:
+                    result = desktop_uia.request(dict(mode="act", hwnd=hwnd, expected_pid=info["pid"],
+                        runtime_id=element["runtime_id"], role=element["role"], automation_id=element["automation_id"],
+                        name=element["name"], process_id=element["process_id"],
+                        native_hwnd=element["native_hwnd"], action=uia_action, text=text,
+                        max_depth=snapshot["max_depth"], max_nodes=snapshot["max_nodes"]))
             else:
+                binary = cua_backend.executable() if hwnd is not None and delivery_mode != "legacy" else None
+                if binary:
+                    # Preserve the existing runtime-ID guard. Unlike the legacy
+                    # guard, Cua can select a window that is not foreground, but
+                    # an explicit point guard must still verify its live UIA identity.
+                    target = None
+                    if guard_element is not None:
+                        desktop_uia.request(dict(
+                            mode="guard", hwnd=hwnd, expected_pid=info["pid"],
+                            **{key: guard_element[key] for key in (
+                                "runtime_id", "role", "automation_id", "name", "process_id", "native_hwnd", "bounds")},
+                            x=x, y=y, max_depth=snapshot["max_depth"], max_nodes=snapshot["max_nodes"],
+                        ))
+                        b = guard_element["bounds"]
+                        target = {"rect": [b["left"], b["top"], b["right"], b["bottom"]],
+                                  "type": guard_element["role"], "label": guard_element["name"]}
+                    def validate():
+                        after = _identity(user, hwnd, info["pid"], info)
+                        if after["bounds"] != info["bounds"]:
+                            raise ValueError("stale_observation: target geometry changed; observe again")
+                        if snapshot and pixel_action and snapshot["monitors"] != list_monitors()["monitors"]:
+                            raise ValueError("stale_observation: monitor layout changed; observe again")
+                        if guard_element is not None:
+                            desktop_uia.request(dict(
+                                mode="guard", hwnd=hwnd, expected_pid=info["pid"],
+                                **{key: guard_element[key] for key in (
+                                    "runtime_id", "role", "automation_id", "name", "process_id", "native_hwnd", "bounds")},
+                                x=x, y=y, max_depth=snapshot["max_depth"], max_nodes=snapshot["max_nodes"],
+                            ))
+                    try:
+                        with cua_backend.Driver(binary) as driver:
+                            result = cua_backend.perform(driver, pid=info["pid"], hwnd=hwnd, action=action,
+                                x=x, y=y, end_x=end_x, end_y=end_y, button=button, delta_x=delta_x, delta_y=delta_y,
+                                text=text, keys=keys, duration_ms=duration_ms, modifiers=modifiers,
+                                delivery_mode=delivery_mode, target=target, validate=validate)
+                    except cua_backend.CuaError as exc:
+                        return {"ok": False, "action": action, "backend": "CuaDriver", "code": exc.code,
+                                "delivery_mode": delivery_mode, "execution_status": "unknown" if exc.uncertain else "refused",
+                                "verification": {"status": "unknown"}, "retry_policy": "observe_before_retry",
+                                "hwnd": hwnd, "target_pid": info["pid"]}
+                    return _action_response(
+                        {**result, "ok": True, "action": action, "timestamp": _now(), "observation_id": observation_id,
+                         "hwnd": hwnd, "target_pid": info["pid"], "coordinate_space": coordinate_space,
+                         "resolved_screen_coordinates": resolved, "window_resolution": window_resolution,
+                         "target_guard": "verified" if guard_element is not None else "not_requested",
+                         "foreground_hwnd": user.GetForegroundWindow()},
+                        observe_after=observe_after, with_uia=observe_with_uia)
                 if hwnd is not None:
+                    if delivery_mode != "legacy" and not cua_backend.legacy_enabled():
+                        raise ValueError("cua_driver_missing: install the driver or explicitly select legacy")
                     desktop_input.activate(user, hwnd)
                     after = _identity(user, hwnd, info["pid"], info)
                     if snapshot and pixel_action and previous and after["bounds"] != previous["bounds"]:

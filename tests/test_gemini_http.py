@@ -210,3 +210,31 @@ def test_google_account_linking_scope_and_public_manual_client(tmp_path):
         r = token(c,client,grant_type="refresh_token",refresh_token=t.json()["refresh_token"])
         assert r.status_code == 200
         assert set(r.json()["scope"].split()) == set(g.SCOPES)
+
+
+def test_injected_catalog_audit_is_scoped(tmp_path):
+    from mcp.server import MCPServer
+    import json
+
+    mcp = MCPServer("Injected catalog")
+
+    @mcp.tool()
+    def injected_tool() -> str:
+        return "ok"
+
+    db = tmp_path / "injected.sqlite3"
+    audit = tmp_path / "audit.jsonl"
+    app = g.build_app(db, APPROVAL, audit, ORIGIN, mcp=mcp)
+    provider = g.Provider(g.Store(db), APPROVAL, ORIGIN)
+    with provider.store.transaction() as conn:
+        token = provider.issue(conn, "test-client", "test-family", ["mcp"]).access_token
+    with TestClient(app) as client:
+        response = client.post(g.MCP_PATH, headers={**HEADERS, "Authorization": "Bearer " + token}, json={
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "injected_tool", "arguments": {}},
+        })
+        assert response.status_code == 200
+        assert "result" in response.json()
+    records = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
+    assert records[-1]["tool"] == "injected_tool"
+    assert "injected_tool" not in {tool.name for tool in g.gateway_mcp._tool_manager.list_tools()}

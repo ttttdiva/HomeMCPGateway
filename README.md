@@ -2,13 +2,14 @@
 
 # Home MCP Gateway
 
-**クラウドの AI（ChatGPT / Claude Code・claude.ai / Muse / Gemini）から、Windows ワークスペースを MCP ツールとして操作するためのトンネル MCP サーバーです。**（自宅の PC を操作する用途にも使えます）
+**クラウドの AI（ChatGPT / Claude Duet・Claude Code・claude.ai / Muse / Gemini）から、Windows ワークスペースを MCP ツールとして操作するためのトンネル MCP サーバーです。**（自宅の PC を操作する用途にも使えます）
 
-PC 側では同じ Gateway（93 ツール）を動かし、各 AI サービスにはそれぞれのコネクタ（プラグイン）として登録します。受信ポートを開ける必要はありません。
+PC 側では同じ Gateway（96 ツール）を動かし、各 AI サービスにはそれぞれのコネクタ（プラグイン）として登録します。受信ポートを開ける必要はありません。
 
 ```text
 ChatGPT        ── OpenAI Secure MCP Tunnel ──┐
-Claude Code ─┐                               ├─> Home MCP Gateway ─> Windows
+Claude Duet ─┐
+Claude Code ─┤                               ├─> Home MCP Gateway ─> Windows
 claude.ai   ─┴─ HTTPS (Cloudflare Tunnel 等) ─┤   (ファイル / コマンド / ブラウザ /
 Muse           ── HTTPS (Cloudflare Tunnel 等) ─┘    デスクトップ / Git / Android ...)
 ```
@@ -60,7 +61,9 @@ OpenAI の Secure MCP Tunnel を使います（Developer mode が使えるワー
 
 手動で一度だけ接続するなら `.\scripts\connect_tunnel.ps1`、再起動は `Restart-Gateway.bat` です。
 
-## Gemini / Muse / Claude Code（クラウド）
+## Gemini / Muse / Claude Duet / Claude Code（クラウド）
+
+Claude Duet では Claude のカスタムコネクターを登録して直接 Gateway を呼び出せます。AoiTalk などの別アプリケーションは不要です。
 
 他のリポジトリは不要です。希望するサービスだけを指定します。
 
@@ -79,20 +82,15 @@ Gemini の手動 OAuth クライアント登録は専用スクリプトで行え
 | タスク名 | 接続先 | ローカル |
 | --- | --- | --- |
 | `80_HomeMCPGateway - ChatGPT` | ChatGPT | tunnel-client |
-| `80_HomeMCPGateway - Claude Code` | Claude Code / claude.ai | `127.0.0.1:8766` |
+| `80_HomeMCPGateway - Claude Code` | Claude Duet / Claude Code / claude.ai | `127.0.0.1:8766` |
 | `80_HomeMCPGateway - Muse` | Muse | `127.0.0.1:8765` |
 | `80_HomeMCPGateway - Gemini` | Gemini Tasks | `127.0.0.1:8767` |
 
 コードや `.env` を変えたら該当タスクを `Stop-ScheduledTask` → `Start-ScheduledTask` で再起動し、AI 側でツール一覧を更新（Refresh）してください。
 
-## AoiTalk 連携（任意）
-
-AoiTalk を使っている場合のみ、専用 MCP（35 ツール）を別の Tunnel で公開できます（`connect_tunnel.ps1 -Target aoitalk`）。汎用 Gateway には含まれません。詳細は [AoiTalk 専用 MCP](docs/aoitalk-plugin.md)。
-
 ## その他のドキュメント
 
 - [Codex 起動と WindowsApps の扱い](docs/codex-app-server.md) — Gateway から起動する Codex はフルアクセス・環境変数全継承で動きます
-- [長時間ジョブの dispatcher / supervisor](docs/work-dispatcher.md)、[resource queue](docs/resource-queue.md)
 - [Muse Workspace MCP](docs/muse-workspace-mcp.md) — 登録した worktree だけを Muse に見せる別サーバー
 
 ## トラブルシューティング
@@ -102,9 +100,34 @@ AoiTalk を使っている場合のみ、専用 MCP（35 ツール）を別の T
 - **ChatGPT で `ready` にならない:** Tunnel ID、Restricted key の権限（Tunnels Read / Use）、Tunnel とワークスペースの関連付けを確認します。
 - **秘密情報を貼ってしまった:** 該当のキー / トークンをすぐ再発行し、会話やログから削除してください。
 
+## 長時間ジョブの再照会と停止
+
+- 接続が切れた後は、同じ `job_id` で `job_status`、`job_wait`、`job_tail` を呼び出せます。`job_wait` が `timed_out: true` を返したら、同じ ID で再度待機できます。`exited` の終了コードは `exit_code` で確認できます。`lost` で終了コードを回収できなかった場合は `null` です。
+- 通常のコマンドジョブは、ワーカーが起動前の確認で停止要求を取得すると `stopped` になり、`pid` と `exit_code` は `null` のままです。起動後に停止を要求すると、ワーカーは実際の終了コードを保存します。停止処理で検出した子孫の終了が確認できるまで `stopping` を返し、`stop_result.remaining_pids` に未確認の PID を表示します。`job_stop` を再度呼ぶと、作成時刻を照合できるプロセスの停止を再試行できます。
+- `job_tail` の `max_bytes` は標準出力・標準エラーそれぞれの上限です。`0` で読み取り開始時点の全体を取得します。
+- 通常のコマンドジョブでは、同じ冪等キーと同じ内容で `job_start` を繰り返すと、起動時の WindowsApps ポリシー検査に先立って既存の予約を照会します。Codex app-server の `job_start` は、予約の照会時にも app-server の有効化と既存の実行ファイルが必要です。予約済みの `job_id` が分かる場合は `job_status` で照会できます。
+
 ## テスト
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+## fastsh 統合（Windows 高速コマンド実行）
+
+`fastsh.exe` がインストールされている場合、Home MCP Gateway は常駐 `fastsh mcp` プロセスを内部で保持し、以下のツールを提供します。
+
+- `fastsh_run`: 50以上の Rust 製内蔵コマンド（`rg`, `fd`, `awk`, `jq`, `sed`, `diff`, `outline`, `slice`, `fetch` 等）・64MB RAM キャッシュ・150ms 孤立パイプ自動クローズ付きで単一コマンドを実行
+- `fastsh_run_batch`: 独立コマンドの並列実行および `id`/`after` による DAG 依存実行（既定 8,800B 出力予算・`smart_digest`・`%TEMP%` スピル対応）
+- `fastsh_session`: 長時間実行プロセスや REPL セッションの `start`/`read`/`write`/`kill` 管理（`wait_for` 正規表現 / `port:<N>` 待機対応）
+
+独立した呼び出しとセッションの待機は、同じ常駐プロセス内で並行処理されます。応答を受け取れなかった操作は、送信先で完了している可能性があるため自動で再実行しません。プロセスが異常終了した場合は次の呼び出しで起動し、失われたセッションは必要に応じて作り直してください。
+
+`search_text` は構造化出力を得るため既存の ripgrep を使用し、`run_command` と `run_powershell` はそれぞれのシェルで動きます。fastsh の組み込み検索、集計、並列バッチを使う場合は上記のツールを選択してください。
+
+`git_status` は条件を満たす Windows のチェックアウトで、ディレクトリと参照情報の確認を fastsh で並列実行します。応答や環境が条件を満たさない場合は直接 Git を実行します。
+
+環境変数:
+- `HOME_MCP_FASTSH_ENABLED`（既定: `1`、`0` で無効化）
+- `HOME_MCP_FASTSH_PATH`（任意: `fastsh.exe` の明示パス。未指定時は `PATH` または `%LOCALAPPDATA%\fastsh\fastsh.exe` を自動検出）

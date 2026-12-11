@@ -1,4 +1,4 @@
-"""Client for the dedicated Edge broker managed by AoiTalk.
+"""Client for a locally configured dedicated Edge broker.
 
 This module only reads the broker's local control files and sends authenticated
 named-pipe requests. It never starts Edge or serves broker requests.
@@ -18,7 +18,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 
-_APP_DIRECTORY = "AoiTalk/browser-broker"
+_APP_DIRECTORY = "HomeMCPGateway/browser-broker"
+_DEFAULT_PIPE_NAMESPACE = "HomeMCPGateway.BrowserBroker"
 _CONTROL_FILE = "control.json"
 _AUTHKEY_FILE = "control.authkey"
 _STATE_FILE = "connection-state.json"
@@ -72,7 +73,10 @@ def _paths(local_app_data: str | os.PathLike[str] | None = None) -> BrokerPaths:
     base = Path(root)
     if not base.is_absolute():
         _raise("edge_broker_storage_unavailable")
-    directory = base / _APP_DIRECTORY
+    configured = os.environ.get("HOME_MCP_EDGE_BROKER_DIR", "") if local_app_data is None else ""
+    directory = Path(configured) if configured else base / _APP_DIRECTORY
+    if not directory.is_absolute() or str(directory).startswith(("\\\\", "//")):
+        _raise("edge_broker_storage_unavailable")
     return BrokerPaths(
         directory=directory,
         control_file=directory / _CONTROL_FILE,
@@ -82,7 +86,7 @@ def _paths(local_app_data: str | os.PathLike[str] | None = None) -> BrokerPaths:
 
 
 def _user_pipe_suffix() -> str:
-    """Return the same per-user suffix used by AoiTalk's broker."""
+    """Return a stable suffix for this local user."""
     identity = "\\".join(
         (
             os.environ.get("USERDOMAIN", ""),
@@ -94,11 +98,14 @@ def _user_pipe_suffix() -> str:
 
 
 def _pipe_address() -> str:
-    return rf"\\.\pipe\LOCAL\AoiTalk.BrowserBroker.{_user_pipe_suffix()}"
+    namespace = os.environ.get("HOME_MCP_EDGE_BROKER_PIPE_NAMESPACE", _DEFAULT_PIPE_NAMESPACE)
+    if not _PIPE_SUFFIX.fullmatch(namespace) or len(namespace) > 100:
+        _raise("edge_broker_invalid_endpoint")
+    return rf"\\.\pipe\LOCAL\{namespace}.{_user_pipe_suffix()}"
 
 
 def _validate_pipe_address(value: Any) -> str:
-    """Accept only this user's AoiTalk broker pipe."""
+    """Accept only the configured local broker pipe for this user."""
     if not isinstance(value, str) or len(value) > 240:
         _raise("edge_broker_invalid_endpoint")
     prefix = "\\\\.\\pipe\\LOCAL\\"
@@ -177,7 +184,7 @@ def _request_status_sync(address: str, authkey: bytes, wait_sec: float) -> Any:
 
 
 async def get_broker_status(timeout_sec: float = 3.0) -> dict[str, Any]:
-    """Read authenticated diagnostics from AoiTalk without attaching to Edge."""
+    """Read authenticated diagnostics without attaching to Edge."""
     timeout = _timeout_value(timeout_sec)
     try:
         address, authkey = await asyncio.to_thread(_read_control_config)

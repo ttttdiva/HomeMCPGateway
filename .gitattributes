@@ -1,0 +1,4 @@
+
+
+# Preserve byte-pinned Cua Driver binaries and upstream notices.
+home_mcp_gateway/vendor/cua_driver/** -text

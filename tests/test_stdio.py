@@ -13,7 +13,7 @@ import anyio
 from mcp.client import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from PIL import Image
-from home_mcp_gateway import android, aoitalk, aoitalk_agent_tasks, aoitalk_cli_sessions, aoitalk_tasks, browser_qa, desktop, git_qa, image_library, jobs, readiness
+from home_mcp_gateway import android, browser_qa, desktop, git_qa, image_library, jobs, readiness
 from qa_test_support import local_server
 
 
@@ -21,7 +21,7 @@ FULL_MCP_BASELINE = {
     "desktop_observe", "desktop_act", "desktop_hold_keys", "x_fetch_post", "system_info", "get_environment", "set_environment", "local_read_plan",
     "list_directory", "glob_paths", "search_text", "path_info", "read_text", "write_text",
     "append_text", "read_file_base64", "write_file_base64", "make_directory", "copy_path",
-    "move_path", "delete_path", "hash_file", "run_command", "run_powershell", "run_python",
+    "move_path", "delete_path", "hash_file", "run_command", "fastsh_run", "fastsh_run_batch", "fastsh_session", "run_powershell", "run_python",
     "start_process", "list_processes", "process_status", "kill_process", "http_request",
     "download_url", "screenshot", "tool_log_info", "tool_log_summary", "git_find", "git_resolve", "git_status", "git_fetch",
     "git_remote_head", "git_worktree_create", "git_worktree_list", "git_worktree_status",
@@ -38,11 +38,6 @@ FULL_MCP_BASELINE = {
     "browser_errors", "browser_close", "image_library_register_context",
 }
 
-AOITALK_TOOLS = {fn.__name__ for fn in (
-    *aoitalk.TOOLS, *aoitalk_tasks.TOOLS, *aoitalk_cli_sessions.TOOLS, *aoitalk_agent_tasks.TOOLS,
-)}
-
-
 class StdioTests(unittest.TestCase):
     def test_discovery_and_python_call(self):
         async def check():
@@ -52,8 +47,7 @@ class StdioTests(unittest.TestCase):
                     command=sys.executable,
                     args=[str(launcher)],
                     cwd=cwd,
-                    env={"CONTROL_PLANE_API_KEY": "test-only-sentinel", "HOME_MCP_TOOL_LOG_DIR": str(Path(cwd) / "tool-logs"),
-                         "HOME_MCP_AOITALK_ENABLED": "false"},
+                    env={"CONTROL_PLANE_API_KEY": "test-only-sentinel", "HOME_MCP_TOOL_LOG_DIR": str(Path(cwd) / "tool-logs")},
                 )
                 with anyio.fail_after(30):
                     async with stdio_client(params) as (read, write):
@@ -64,7 +58,6 @@ class StdioTests(unittest.TestCase):
                             ordered_names = [tool.name for tool in listing.tools]
                             names = set(ordered_names)
                             self.assertEqual(names, FULL_MCP_BASELINE)
-                            self.assertFalse(AOITALK_TOOLS & names)
                             self.assertEqual(ordered_names[:2], ["desktop_observe", "desktop_act"])
                             self.assertFalse({"list_monitors", "screenshot_image", "list_windows", "capture_window"} & names)
                             self.assertIn("run_python", names)
@@ -195,7 +188,7 @@ class StdioTests(unittest.TestCase):
                 params = StdioServerParameters(
                     command=sys.executable, args=[str(fixture)], env=environment
                 )
-                instruction = "「AoiDotsの送信欄」を選択してください"
+                instruction = "「メッセージの送信欄」を選択してください"
                 fill_value = "utf8-fill-secret-canary"
                 with anyio.fail_after(45):
                     async with stdio_client(params) as (read, write):

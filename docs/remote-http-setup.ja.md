@@ -82,7 +82,7 @@ Gemini は `https://gemini.google.com/customize/connectors` を開き、カス�
 
 Google 側で同意した後、Gateway の承認画面に `.local/gemini-mcp/secrets/approval.secret` の値を本人が入力する。アプリ名を保存し、Task モードで `@Home MCP Gateway` を指定して疎通確認する。セッション期限切れの場合は新しい認証フローを開始する。
 
-Muse は生成された Bearer-only URL とトークンをカスタムコネクターに設定する。Claude は従来方式で設定する。各サービスの UI にある操作確認はサービス自身の仕様に従う。
+Muse は生成された Bearer-only URL とトークンをカスタムコネクターに設定する。Claude は従来方式で設定する。Claude Duet でも同じカスタムコネクターを選択して直接 Gateway のツールを利用できる。別のアプリケーションやリポジトリは不要。各サービスの UI にある操作確認はサービス自身の仕様に従う。
 
 ## 3. 状態確認・再起動
 

@@ -16,7 +16,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import psutil
-from home_mcp_gateway.jobs import _read, _save, _terminate_tree, process_create_time
+from home_mcp_gateway.jobs import (
+    _GONE, _read, _save, _stop_command_tree, _stop_target_identity, _terminate_tree, process_create_time,
+)
 
 
 class _WorkerMetadataSaveFailure(RuntimeError):
@@ -123,7 +125,21 @@ def _consume_launch_fence(path: Path) -> bool:
     return True
 
 
-def main(directory: Path) -> None:
+def _take_stop_request(directory: Path) -> dict | None:
+    # Claim the current request before reading it. A concurrent caller can
+    # publish the next request without having it unlinked by this worker.
+    claimed = directory / "stop.processing.json"
+    try:
+        (directory / "stop.json").replace(claimed)
+    except FileNotFoundError:
+        return None
+    try:
+        return _read(claimed)
+    finally:
+        claimed.unlink(missing_ok=True)
+
+
+def main(directory: Path, guard=None) -> None:
     path = directory / "metadata.json"
     data = _read(path)
     keyed = bool(data.get("idempotency_key"))
@@ -154,6 +170,10 @@ def main(directory: Path) -> None:
                     data["scheduler_cleanup_error"] = str(exc)
                 _save(path, data)
         with Path(data["stdout_path"]).open("ab", buffering=0) as out, Path(data["stderr_path"]).open("ab", buffering=0) as err:
+            if not keyed and data.get("dispatcher_binding") is not None:
+                data.update(status="unknown", launch_result="guard_unavailable", finished_at=time.time())
+                _save(path, data)
+                return
             if keyed:
                 if not _consume_launch_fence(directory / "launch.fence"):
                     data.update(status="unknown", error_code="launch_fence_consumed", finished_at=time.time())
@@ -167,10 +187,9 @@ def main(directory: Path) -> None:
                     detail = _safe_error_detail(exc, "launch_fence_consumed_metadata_save")
                     _try_write_worker_failure(directory, detail)
                     raise _WorkerMetadataSaveFailure(detail, exc.__traceback__) from None
-                guard = "open"
+                verdict = "open"
                 if data.get("dispatcher_binding") is not None:
                     try:
-                        from home_mcp_gateway.work_dispatcher_codex import worker_launch_guard
                         launch_data = {
                             "command": data.get("command"), "cwd": data.get("cwd"),
                             "idempotency_key": data.get("idempotency_key"),
@@ -179,13 +198,13 @@ def main(directory: Path) -> None:
                             "explicit_env_digest": data.get("explicit_env_digest")}
                         if data.get("transport") == "codex_app_server":
                             launch_data.update(transport=data["transport"], app_server=data.get("app_server"))
-                        guard = worker_launch_guard(data["dispatcher_binding"], launch_data)
+                        verdict = guard.launch(data["dispatcher_binding"], launch_data)
                     except Exception:
-                        guard = "unavailable"
-                if guard != "open":
-                    if guard == "closed":
+                        verdict = "unavailable"
+                if verdict != "open":
+                    if verdict == "closed":
                         data.update(status="not_launched", launch_result="gate_closed", finished_at=time.time())
-                    elif guard == "mismatch":
+                    elif verdict == "mismatch":
                         data.update(status="unknown", launch_result="request_mismatch", error_code="request_mismatch",
                                     finished_at=time.time())
                     else:
@@ -194,35 +213,56 @@ def main(directory: Path) -> None:
                     return
             if data.get("transport") == "codex_app_server":
                 # The opt-in adapter never falls back to legacy exec on failure.
-                if not keyed or data.get("dispatcher_binding") is None:
+                if not keyed:
                     data.update(status="failed", error_code="appserver_unbound_launch", finished_at=time.time())
                     _save(path, data)
                     return
                 from home_mcp_gateway.codex_app_server_runtime import run_app_server, RuntimeFailure
                 try:
-                    run_app_server(directory, data, lambda value: _save(path, value))
+                    run_app_server(directory, data, lambda value: _save(path, value), guard=guard)
                 except (RuntimeFailure, ValueError) as exc:
                     data.update(status="failed", error_code=(exc.code if isinstance(exc, RuntimeFailure)
                                 else "appserver_spec_invalid"), finished_at=time.time())
                     _save(path, data)
+                return
+            if _take_stop_request(directory) is not None:
+                data.update(status="stopped", finished_at=time.time())
+                _save(path, data)
                 return
             proc = subprocess.Popen(data["command"], cwd=data["cwd"], shell=isinstance(data["command"], str),
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                     **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
             data.update(pid=proc.pid, process_create_time=process_create_time(proc), status="running")
             _save(path, data)
-            stopped = False
-            while proc.poll() is None:
-                request = directory / "stop.json"
-                if request.exists():
-                    stop = _read(request)
-                    request.unlink(missing_ok=True)
+            while True:
+                exit_code = proc.poll()
+                pending = data.get("_stop_targets", {})
+                remaining = {pid: stamp for pid, stamp in pending.items()
+                             if _stop_target_identity(int(pid), stamp) not in _GONE}
+                changed = remaining != pending
+                if changed:
+                    data["stop_result"]["remaining_pids"] = [int(pid) for pid in remaining]
+                    if remaining:
+                        data["_stop_targets"] = remaining
+                    else:
+                        data.pop("_stop_targets", None)
+                if exit_code is not None:
+                    if not remaining:
+                        break
+                    if data["exit_code"] is None:
+                        data["exit_code"] = exit_code
+                        changed = True
+                if changed:
+                    _save(path, data)
+                stop = _take_stop_request(directory)
+                if stop is not None:
                     data["status"] = "stopping"
                     _save(path, data)
-                    data["stop_result"] = _terminate_tree(proc.pid, data["process_create_time"], stop["force"])
-                    stopped = True
+                    _stop_command_tree(data, stop["force"], child_process=proc)
+                    _save(path, data)
                 time.sleep(.05)
-            data.update(exit_code=proc.wait(), status="stopped" if stopped else "exited", finished_at=time.time())
+            stopped = bool(data.get("stop_result", {}).get("affected_pids"))
+            data.update(exit_code=exit_code, status="stopped" if stopped else "exited", finished_at=time.time())
             _save(path, data)
     except _WorkerMetadataSaveFailure:
         raise
@@ -252,7 +292,7 @@ def main(directory: Path) -> None:
             raise
 
 
-def _run_with_worker_log(directory: Path) -> int:
+def run_with_worker_log(directory: Path, guard=None) -> int:
     """Run main with a live log and emit only a value-free traceback on escape."""
     original_stdout, original_stderr = sys.stdout, sys.stderr
     exit_code = 0
@@ -260,7 +300,7 @@ def _run_with_worker_log(directory: Path) -> int:
         with (directory / "worker.log").open("a", encoding="utf-8", buffering=1) as log:
             sys.stdout = sys.stderr = log
             try:
-                main(directory)
+                main(directory, guard=guard)
             except BaseException as exc:
                 detail = getattr(exc, "safe_error_detail", None)
                 if not isinstance(detail, dict):
@@ -274,6 +314,10 @@ def _run_with_worker_log(directory: Path) -> int:
     return exit_code
 
 
+# Historical private spelling remains available to existing local integrations.
+_run_with_worker_log = run_with_worker_log
+
+
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
-    raise SystemExit(_run_with_worker_log(directory))
+    raise SystemExit(run_with_worker_log(directory))

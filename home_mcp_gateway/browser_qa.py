@@ -743,14 +743,14 @@ def _guard_attached_element_page(
     expected_url_prefix: str,
     error_prefix: str,
 ) -> Any:
-    """Require an owned selected tab and URL guard for attached element tools."""
+    """Require an explicitly selected live tab and URL guard for element tools."""
     if not session.get("attached"):
         return _require_selected_page(session)
     _validate_owned_url_guard(expected_url, expected_url_prefix, error_prefix)
     handle = session.get("selected_tab_handle", "")
-    page = _require_owned_attached_page(session, handle, error_prefix)
-    if page is not session.get("page"):
-        raise ValueError(f"{error_prefix}tab_not_owned")
+    page = _require_selected_page(session)
+    if not handle or session.get("tab_pages", {}).get(handle) is not page:
+        raise ValueError("browser_tab_selection_required")
     if not _drag_url_matches(str(getattr(page, "url", "") or ""), expected_url, expected_url_prefix):
         raise ValueError(f"{error_prefix}url_mismatch")
     return page

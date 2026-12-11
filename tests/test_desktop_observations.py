@@ -16,6 +16,8 @@ class DesktopObservationTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.object(d.cua_backend, "executable", return_value=None))
+        self.stack.enter_context(patch.object(d.cua_backend, "legacy_enabled", return_value=True))
         self.stack.enter_context(patch.object(d, '_OBSERVATIONS', d.OrderedDict()))
         self.user = MagicMock()
         self.user.GetForegroundWindow.return_value = 123

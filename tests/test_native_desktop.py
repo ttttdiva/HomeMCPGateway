@@ -24,8 +24,7 @@ class NativeDesktopTests(unittest.TestCase):
         async def check(directory):
             launcher = Path(__file__).resolve().parents[1] / "scripts/gateway_stdio.py"
             fixture = Path(__file__).with_name("native_window_fixture.py").resolve()
-            params = StdioServerParameters(command=sys.executable, args=[str(launcher)],
-                                           env={"HOME_MCP_AOITALK_ENABLED": "false"})
+            params = StdioServerParameters(command=sys.executable, args=[str(launcher)])
             job_id = None
             evidence = os.environ.get("HOME_MCP_DESKTOP_EVIDENCE_DIR")
             report = {"transport": "MCP stdio", "steps": []}

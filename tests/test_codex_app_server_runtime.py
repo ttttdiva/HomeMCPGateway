@@ -37,7 +37,7 @@ class AppServerRuntimeTests(unittest.TestCase):
                      "job_id": self.directory.name, "worker_pid": os.getpid(), "worker_create_time": psutil.Process().create_time(),
                      "command": [sys.executable, str(FIXTURE), mode, json.dumps(spec), str(self.capture)],
                      "stdout_path": str(self.directory / "stdout.log"), "stderr_path": str(self.directory / "stderr.log"),
-                     "dispatcher_binding": {"offline": True, "gateway_job_id": self.directory.name}}
+                     "dispatcher_binding": None}
         self.request = None
         if request:
             self.request = job_steering.make_request(self.directory.name, "turn-1", "private steer input", "request-1")
@@ -50,8 +50,7 @@ class AppServerRuntimeTests(unittest.TestCase):
             if on_save:
                 on_save(data)
 
-        with patch("home_mcp_gateway.work_dispatcher_codex.steer_guard", return_value="open"):
-            _Runtime(self.directory, self.data, save).run()
+        _Runtime(self.directory, self.data, save).run()
         self.frames = [json.loads(line) for line in self.capture.read_text().splitlines()] if self.capture.exists() else []
         self.journal = [json.loads(line) for line in (self.directory / "appserver.rpc.jsonl").read_text().splitlines()]
         return self.data
@@ -195,6 +194,19 @@ class AppServerRuntimeTests(unittest.TestCase):
                 self.directory.mkdir()
                 self.assertEqual(self.run_fake(mode).get("error_code"), expected)
 
+    def test_reader_failure_published_after_drain_keeps_its_diagnostic(self):
+        runtime = _Runtime(self.directory, {"app_server": {}}, lambda _: None)
+
+        def finish_reader():
+            runtime._fail("appserver_protocol_invalid")
+            runtime.reader_done.set()
+
+        with patch.object(runtime, "_mailbox", side_effect=finish_reader):
+            with self.assertRaises(RuntimeFailure) as failure:
+                runtime._tick()
+
+        self.assertEqual(failure.exception.code, "appserver_protocol_invalid")
+
     def test_forced_shutdown_preserves_terminal_fact(self):
         result = self.run_fake("force")
         self.assertEqual(result["status"], "exited")
@@ -225,7 +237,7 @@ class AppServerRuntimeTests(unittest.TestCase):
         self.assertFalse(any(line["frame"].get("method") == "turn/steer" for line in self.journal))
 
     def test_feature_disabled_never_spawns(self):
-        with patch("home_mcp_gateway.work_dispatcher_codex.app_server_enabled", return_value=False), patch("subprocess.Popen") as launch:
+        with patch("home_mcp_gateway.codex_job.app_server_enabled", return_value=False), patch("subprocess.Popen") as launch:
             with self.assertRaisesRegex(RuntimeFailure, "appserver_disabled"):
                 run_app_server(self.directory, {}, lambda _: None)
         launch.assert_not_called()

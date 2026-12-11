@@ -15,6 +15,8 @@ class HeldKeyActionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.object(d.cua_backend, "executable", return_value=None))
+        self.stack.enter_context(patch.object(d.cua_backend, "legacy_enabled", return_value=True))
         self.state = set()
         self.events = []
         self.key_details = []

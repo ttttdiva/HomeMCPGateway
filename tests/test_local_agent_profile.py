@@ -1,4 +1,4 @@
-"""Scoped Gateway tests: no AoiTalk, model, external network, or live desktop."""
+"""Scoped Gateway tests: no model, external network, or live desktop."""
 from __future__ import annotations
 
 import json
@@ -43,21 +43,21 @@ class ProfileTests(unittest.TestCase):
             ReadOnlyScope.from_environment({**self.environment, "HOME_MCP_WORKSPACE": "relative"})
 
     def test_environment_does_not_inherit_credentials(self):
-        env = clean_environment({**self.environment, "PATH": "safe", "AOITALK_BOOTSTRAP_ADMIN_PASSWORD": "secret",
-                                 "HOME_MCP_AOITALK_ENABLED": "1", "CONTROL_PLANE_API_KEY": "secret",
-                                 "HOME_MCP_AOITALK_RUNTIME_API_KEY": "secret",
+        env = clean_environment({**self.environment, "PATH": "safe", "EXAMPLE_ADMIN_PASSWORD": "secret",
+                                 "UNTRUSTED_FEATURE_ENABLED": "1", "CONTROL_PLANE_API_KEY": "secret",
+                                 "EXAMPLE_RUNTIME_API_KEY": "secret",
                                  "OPENAI_API_KEY": "secret", "PYTHONPATH": "untrusted"})
-        self.assertEqual(env["HOME_MCP_AOITALK_ENABLED"], "0")
+        self.assertNotIn("UNTRUSTED_FEATURE_ENABLED", env)
         self.assertEqual(env["PATH"], "safe")
         self.assertNotIn("secret", json.dumps(env))
         self.assertNotIn("PYTHONPATH", env)
-        self.assertNotIn("HOME_MCP_AOITALK_RUNTIME_API_KEY", env)
+        self.assertNotIn("EXAMPLE_RUNTIME_API_KEY", env)
 
     def test_only_read_only_operations_are_callable(self):
         self.assertEqual(TOOLS, ("list_directory", "path_info", "read_text", "search_text"))
         for name in ["write_text", "run_command", "run_powershell", "run_python", "job_start", "job_cancel",
                      "browser_run_plan", "desktop_click", "http_request", "get_environment", "set_environment",
-                     "aoitalk_local_task_start", "aoitalk_clip_ingest", "call_mcp_tool", "local_read_plan"]:
+                     "untrusted_task_start", "untrusted_ingest", "call_mcp_tool", "local_read_plan"]:
             self.assertEqual(self.scope.call(name, {})["error"], "tool_not_allowed")
         self.assertTrue(self.scope.call("read_text", {"path": "readme.txt"})["ok"])
         self.assertEqual(self.scope.call("read_text", {"path": "readme.txt"})["text"], "hello\nneedle 日本語\n")
@@ -167,7 +167,7 @@ class ProfileStdioTests(unittest.TestCase):
             params = StdioServerParameters(command=sys.executable, args=[str(launcher)], cwd=workspace,
                 env={"HOME_MCP_PROFILE": PROFILE, "HOME_MCP_WORKSPACE": workspace,
                      "HOME_MCP_AGENT_RUN_ID": "fixture-run", "HOME_MCP_OWNER_ID": "fixture-owner",
-                     "HOME_MCP_AOITALK_ENABLED": "1", "OPENAI_API_KEY": "must-not-propagate"})
+                     "UNTRUSTED_FEATURE_ENABLED": "1", "OPENAI_API_KEY": "must-not-propagate"})
             with anyio.fail_after(20):
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as session:
@@ -177,7 +177,7 @@ class ProfileStdioTests(unittest.TestCase):
                         result = await session.call_tool("read_text", {"path": "fixture.txt"})
                         self.assertFalse(result.is_error)
                         self.assertEqual(result.structured_content["text"], "fixture")
-                        for tool in ("run_command", "aoitalk_local_task_start", "aoitalk_clip_ingest", "call_mcp_tool"):
+                        for tool in ("run_command", "untrusted_task_start", "untrusted_ingest", "call_mcp_tool"):
                             denied = await session.call_tool(tool, {})
                             self.assertTrue(denied.is_error, tool)
                         denied = await session.call_tool("read_text", {"path": "../escape.txt"})

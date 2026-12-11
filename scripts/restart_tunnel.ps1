@@ -1,5 +1,5 @@
 # Restart only the home-mcp Secure Tunnel runtime managed by this repository.
-# Does not touch the dedicated AoiTalk tunnel or unrelated Gateway jobs.
+# Does not touch unrelated tunnel runtimes or Gateway jobs.
 param([switch]$CheckOnly)
 
 $ErrorActionPreference = 'Stop'
@@ -16,7 +16,7 @@ if (-not $Task) {
 $ExpectedAction = @($Task.Actions | Where-Object {
     $_.Arguments -and
     ([string]$_.Arguments).IndexOf($Launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-    ([string]$_.Arguments -notmatch '(?i)(?:^|\s)-Target\s+aoitalk(?:\s|$)')
+    ([string]$_.Arguments -match '(?i)-Watch(?:\s+-Target\s+home-mcp)?"?\s*$')
 })
 if ($ExpectedAction.Count -ne 1) {
     throw "Task action does not match this repository's home-mcp launcher. No action was taken."
@@ -56,11 +56,26 @@ if ($CheckOnly) {
     return
 }
 
+# Task Scheduler's CMD wrapper can leave a detached PowerShell monitor behind.
+# Only terminate this checkout's default -Watch launch, owned by the current user.
+function Get-DefaultTunnelMonitors {
+    $Pattern = '(?i)(?:^|\s)-File\s+"?' + [regex]::Escape($Launcher) + '"?\s+-Watch(?:\s+-Target\s+home-mcp)?"?\s*$'
+    $CurrentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($Process in (Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'")) {
+        if ($Process.CommandLine -notmatch $Pattern) { continue }
+        $Owner = Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid
+        if ($Owner.ReturnValue -ne 0 -or $Owner.Sid -ne $CurrentSid) { continue }
+        $Process
+    }
+}
+
 $TaskStopped = $false
 try {
     Write-Host "Stopping scheduled tunnel monitor: $TaskName"
-    Stop-ScheduledTask -TaskName $TaskName
     $TaskStopped = $true
+    if ((Get-ScheduledTask -TaskName $TaskName).State -eq 'Running') {
+        Stop-ScheduledTask -TaskName $TaskName
+    }
 
     for ($n = 0; $n -lt 20; $n++) {
         if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') { break }
@@ -70,11 +85,25 @@ try {
         throw 'Scheduled tunnel monitor did not stop.'
     }
 
+    foreach ($Monitor in @(Get-DefaultTunnelMonitors)) {
+        $Process = Get-Process -Id $Monitor.ProcessId -ErrorAction SilentlyContinue
+        if (-not $Process -or $Process.HasExited) { continue }
+        # Verify the process did not exit and have its PID reused after enumeration.
+        if ([Math]::Abs(($Process.StartTime - $Monitor.CreationDate).TotalSeconds) -gt 1) { continue }
+        Write-Host "Stopping detached tunnel monitor: $($Process.Id)"
+        Stop-Process -InputObject $Process -Force
+        if (-not $Process.WaitForExit(5000)) { throw 'Detached tunnel monitor did not stop.' }
+    }
+    if (@(Get-DefaultTunnelMonitors).Count -ne 0) {
+        throw 'A default tunnel monitor is still running; refusing to stop the runtime.'
+    }
+
     Write-Host "Stopping tunnel runtime: $Alias"
     & $TunnelClient runtimes stop $Alias | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "tunnel-client runtimes stop failed (exit $LASTEXITCODE)." }
 
     Write-Host "Starting scheduled tunnel monitor: $TaskName"
+    $RestartRequestedAt = [DateTimeOffset]::Now
     Start-ScheduledTask -TaskName $TaskName
     $TaskStopped = $false
 
@@ -84,6 +113,14 @@ try {
         if ($LASTEXITCODE -ne 0) { continue }
         try { $Status = ($Json | Out-String | ConvertFrom-Json) } catch { continue }
         if ($Status.process_running -and $Status.healthy -and $Status.ready) {
+            try {
+                $Snapshot = Get-Content -LiteralPath (Join-Path $Root '.runtime\supervisor-status.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+                $SnapshotTime = [DateTimeOffset]::Parse([string]$Snapshot.checked_at)
+            } catch { continue }
+            if ($SnapshotTime -lt $RestartRequestedAt -or $Snapshot.runtime_pid -ne $Status.process.pid -or
+                -not ($Snapshot.process_running -and $Snapshot.healthy -and $Snapshot.ready) -or
+                (Get-ScheduledTask -TaskName $TaskName).State -ne 'Running' -or
+                $Snapshot.supervisor_pid -notin @(Get-DefaultTunnelMonitors | ForEach-Object { $_.ProcessId })) { continue }
             Write-Host 'Gateway tunnel restarted successfully: process_running=true, healthy=true, ready=true'
             if ($Status.ui_url) { Write-Host "Local status UI: $($Status.ui_url)" }
             exit 0

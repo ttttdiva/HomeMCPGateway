@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 from typing import Any
 
@@ -19,6 +21,66 @@ def _git(path: str, *args: str, input_data: bytes | None = None, timeout: float 
 
 def _text(path: str, *args: str, **kwargs) -> str:
     return _git(path, *args, **kwargs).stdout.decode("utf-8", "replace").strip()
+
+
+def _fast_status_metadata(repository_path: str) -> dict[str, Any] | None:
+    """Use a strictly validated, read-only batch for ordinary Windows checkouts."""
+    if os.name != "nt":
+        return None
+    from . import fastsh_runtime
+
+    executable = shutil.which("git")
+    if (not executable or not Path(executable).is_absolute()
+            or not re.fullmatch(r"[A-Za-z0-9_ .:/\\-]+\.exe", executable, re.I)
+            or not fastsh_runtime.find_fastsh_binary()):
+        return None
+    path = Path(repository_path).expanduser().resolve()
+    if path.is_file():
+        path = path.parent
+    if not path.is_dir():
+        return None
+    exe = shlex.quote(executable.replace("\\", "/"))
+    commands = (
+        ("repo", "rev-parse --is-bare-repository --show-toplevel --absolute-git-dir --git-common-dir"),
+        ("head", "rev-parse --verify HEAD"),
+        ("branch", "symbolic-ref --short -q HEAD"),
+        ("upstream", "rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'"),
+    )
+    before_env = dict(os.environ)
+    try:
+        response = fastsh_runtime.fastsh_run_batch(
+            jobs=[{"id": name, "cmd": f"{exe} {command}"} for name, command in commands],
+            cwd=str(path), timeout_ms=3000, max_output_bytes=0,
+        )
+        if (not response.get("ok") or response.get("is_error")
+                or before_env != dict(os.environ)
+                or not fastsh_runtime.fastsh_environment_matches(response.get("pid"))):
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+    line = r"([^\r\n]+)\r?\n"
+    footer = r"\[\d+ms · external\]\r?\n\r?\n"
+    def header(number: int, name: str) -> str:
+        return rf"=== \[{number} · {name}\] [^\r\n]+ ===\r?\n"
+
+    pattern = (header(1, "repo") + line * 4 + footer
+               + header(2, "head") + line + footer
+               + header(3, "branch") + line + footer
+               + header(4, "upstream") + line
+               + r"\[\d+ms · external\]\r?\n\r?\n\[\d+ms · 4 jobs · 4 external\]")
+    text = response.get("text")
+    match = re.fullmatch(pattern, text) if isinstance(text, str) else None
+    if not match:
+        return None
+    bare, root, git_dir, common_dir, head, branch, upstream = (value.strip() for value in match.groups())
+    if (bare != "false" or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head)
+            or not branch or not upstream or not all(Path(p).is_absolute() for p in (root, git_dir))
+            or Path(root).resolve() != path):
+        return None
+    return {"repository_root": root, "git_dir": git_dir,
+            "common_dir": str((path / common_dir).resolve()), "bare": False,
+            "head": head, "branch": branch, "upstream": upstream}
 
 
 def git_resolve(repository_path: str) -> dict[str, Any]:
@@ -54,12 +116,15 @@ def git_find(search_path: str, max_depth: int = 4) -> dict[str, Any]:
 
 def git_status(repository_path: str) -> dict[str, Any]:
     """Return root, full HEAD SHA, branch, remotes, upstream and porcelain status; supports unborn branches and bare repos."""
-    result = git_resolve(repository_path)
+    result = _fast_status_metadata(repository_path)
+    if result is None:
+        result = git_resolve(repository_path)
+        root = result["repository_root"]
+        result.update(head=_text(root, "rev-parse", "--verify", "HEAD", check=False) or None,
+                      branch=_text(root, "symbolic-ref", "--short", "-q", "HEAD", check=False) or None,
+                      upstream=_text(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False) or None)
     root = result["repository_root"]
-    result.update(head=_text(root, "rev-parse", "--verify", "HEAD", check=False) or None,
-                  branch=_text(root, "symbolic-ref", "--short", "-q", "HEAD", check=False) or None,
-                  upstream=_text(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False) or None,
-                  remotes=_text(root, "remote", "-v"))
+    result["remotes"] = _text(root, "remote", "-v")
     result["status"] = "" if result["bare"] else _git(root, "status", "--porcelain=v1", "--untracked-files=all").stdout.decode("utf-8", "replace")
     result["dirty"] = bool(result["status"])
     return result

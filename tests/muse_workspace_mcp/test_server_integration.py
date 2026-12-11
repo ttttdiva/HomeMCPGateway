@@ -15,7 +15,7 @@ httpx = pytest.importorskip("httpx")
 uvicorn = pytest.importorskip("uvicorn")
 
 from mcp import ClientSession  # noqa: E402
-from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
+from mcp.client.streamable_http import streamable_http_client, create_mcp_http_client  # noqa: E402
 
 
 def _build_app(*, registry: Path, audit: Path, secret: str, port: int, token: str):
@@ -99,8 +99,8 @@ def test_streamable_http_client_can_list_and_call_tools_on_separate_port(snapsho
     ) as url:
 
         async def client_call():
-            async with streamablehttp_client(url, headers={"Authorization": f"Bearer {token}"}) as streams:
-                read_stream, write_stream, _ = streams
+            async with create_mcp_http_client(headers={"Authorization": f"Bearer {token}"}) as http_client, streamable_http_client(url, http_client=http_client) as streams:
+                read_stream, write_stream = streams
                 async with ClientSession(read_stream, write_stream) as session:
                     await session.initialize()
                     tools = await session.list_tools()

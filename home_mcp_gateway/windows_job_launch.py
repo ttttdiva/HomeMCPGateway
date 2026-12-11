@@ -29,7 +29,7 @@ def remove_task(name: str) -> None:
         pythoncom.CoUninitialize()
 
 
-def launch(directory: Path, environment: dict, metadata: dict) -> None:
+def launch(directory: Path, environment: dict, metadata: dict, *, worker_command: list[str] | None = None) -> None:
     import pythoncom
     import win32api
     import win32crypt
@@ -58,7 +58,7 @@ def launch(directory: Path, environment: dict, metadata: dict) -> None:
         action = task.Actions.Create(0)
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         action.Path = str(pythonw)
-        action.Arguments = subprocess.list2cmdline([str(Path(__file__).with_name("job_worker.py")), str(directory)])
+        action.Arguments = subprocess.list2cmdline([*(worker_command or [str(Path(__file__).with_name("job_worker.py"))]), str(directory)])
         action.WorkingDirectory = str(directory)
         metadata.update(launch_method="windows_interactive_task", scheduler_task=name)
         _save(directory / "metadata.json", metadata)
