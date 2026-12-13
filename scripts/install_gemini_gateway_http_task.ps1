@@ -7,6 +7,7 @@ $Entry = Join-Path $PSScriptRoot 'gateway_gemini_http.py'
 $Launcher = Join-Path $PSScriptRoot 'start_gemini_gateway_http.ps1'
 $StateRoot = Join-Path $Root '.local\gemini-mcp'
 $User = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+. (Join-Path $PSScriptRoot 'native_listener.ps1')
 $Existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($Existing -and (@($Existing.Actions).Count -ne 1 -or ([string]$Existing.Actions[0].Arguments).IndexOf($Launcher,[StringComparison]::OrdinalIgnoreCase) -lt 0)) {
     throw 'Unexpected task owner.'
@@ -30,7 +31,7 @@ for ($i=0;$i -lt 240;$i++) {
     $listener = Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort 8767 -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($listener) {
         $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"
-        if ($proc.CommandLine -notlike "*$Entry*") { throw 'Unexpected Gemini listener.' }
+        if ($proc.CommandLine -notlike "*$Entry*" -and !(Test-NativeGatewayListener $proc $Root gemini 8767)) { throw 'Unexpected Gemini listener.' }
         Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName,State
         return
     }

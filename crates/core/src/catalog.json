@@ -1,0 +1,4655 @@
+{
+  "info": {
+    "capabilities": {
+      "experimental": {},
+      "prompts": {
+        "listChanged": false
+      },
+      "resources": {
+        "listChanged": false,
+        "subscribe": false
+      },
+      "tools": {
+        "listChanged": false
+      }
+    },
+    "instructions": "Treat this server as the tool surface of the connected Windows workspace. Use the exposed MCP tools to inspect or operate resources available in that workspace. The term 'workspace' refers to the Windows environment reached through this gateway. For user-supplied public X/Twitter post URLs, prefer x_fetch_post before web-search snippets; it reads X directly and reports incomplete results. For fast local searches, file/log/JSON/Git checks, parallel command batches, and background sessions on Windows, prefer fastsh_run, fastsh_run_batch, and fastsh_session (resident zero-spawn built-ins with 64 MB live-invalidated RAM cache and 150 ms orphan-pipe close).",
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {
+      "description": "Authenticated MCP tools for an operator-owned connected Windows workspace, including workspace files, processes, networking, application windows, Git, browser, and Android tooling.",
+      "name": "Home MCP Gateway",
+      "title": "Windows Workspace Gateway",
+      "version": ""
+    }
+  },
+  "tools": [
+    {
+      "description": "Observe application windows and displays in the connected Windows workspace.\n\n    Pass window=\"Window Title or process\" (e.g. window=\"Blender\") to capture that\n    window directly, returning native PNG ImageContent, DPI scaling, and geometry.\n\n    mode=windows lists HWND/title/PID/process/bounds/state and monitors.\n    desktop/monitor/window return native PNG ImageContent (physical pixels,\n    no resizing). Window image bounds describe the captured area, separately\n    from window.bounds (outer frame). monitor is 1-based; window/uia require\n    hwnd or window parameter. with_uia adds a bounded UI Automation ControlView.\n    ",
+      "inputSchema": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "windows",
+                  "desktop",
+                  "monitor",
+                  "window",
+                  "uia"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mode"
+          },
+          "hwnd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hwnd"
+          },
+          "monitor": {
+            "default": 1,
+            "title": "Monitor",
+            "type": "integer"
+          },
+          "expected_pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Pid"
+          },
+          "title_contains": {
+            "default": "",
+            "title": "Title Contains",
+            "type": "string"
+          },
+          "include_hidden": {
+            "default": false,
+            "title": "Include Hidden",
+            "type": "boolean"
+          },
+          "with_uia": {
+            "default": false,
+            "title": "With Uia",
+            "type": "boolean"
+          },
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          },
+          "max_elements": {
+            "default": 80,
+            "title": "Max Elements",
+            "type": "integer"
+          },
+          "max_depth": {
+            "default": 16,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_nodes": {
+            "default": 2000,
+            "title": "Max Nodes",
+            "type": "integer"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window"
+          },
+          "capture_backend": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "wgc",
+              "printwindow",
+              "screen"
+            ],
+            "title": "Capture Backend",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "title": "desktop_observeArguments"
+      },
+      "name": "desktop_observe"
+    },
+    {
+      "description": "Interact with the connected Windows workspace GUI. Explicit window actions use Cua Driver when installed.\n\n    Background is the default; Cua never silently raises a window. If the driver\n    refuses background delivery, re-observe and choose foreground only when\n    visible control is authorized. 'legacy' explicitly uses the former SendInput\n    route (including physical cursor movement). Desktop-scope actions and explicit\n    activate/restore/UIA operations retain their existing semantics.\n\n    Typical loop: desktop_observe(window=\"App\") -> look at the PNG -> desktop_act(...)\n    -> desktop_observe again to verify. Input acceptance is not task completion.\n\n    Target: window=\"Title or process\" (e.g. \"Blender\", \"pid:1234\", \"hwnd:0x1A2B\") or hwnd\n    selects an exact window. Only explicit foreground/legacy operations may activate it. Pass observation_id from the observe you\n    are reading coordinates from to reject stale geometry. Omit both for the current desktop.\n\n    Coordinates x/y/end_x/end_y depend on coordinate_space:\n    screen (default) = absolute physical pixels, negatives allowed;\n    window = pixels of the observed image (0,0 = its top-left; the client area by default);\n    normalized = 0..1 over that same image, (0,0) top-left, (1,1) bottom-right, DPI-independent.\n    window/normalized need window/hwnd or an observation_id.\n\n    Actions: move, click, double_click, right_click, middle_click, drag (x/y -> end_x/end_y\n    over duration_ms, with button=left/right/middle), scroll (wheel units, 120 = one notch,\n    delta_y positive = up, delta_x positive = right; optional x/y moves the cursor first).\n    modifiers=['Ctrl','Shift','Alt','Win'] are held around any pointer action (Ctrl+click,\n    Alt+middle-drag, Shift+wheel).\n    text/type_text inserts literal Unicode text independent of keyboard layout/IME.\n    key/hotkey presses keys=['Ctrl','Shift','a'] together (chord); press_key presses\n    keys=['Down','Down','Enter'] one after another. Numpad keys: NumPad0..NumPad9.\n    Use explicit Shift for uppercase shortcuts. activate/restore require a target window.\n\n    uia requires observation_id + element_ref from desktop_observe; uia_action selects the\n    pattern; set_value uses text. UIA never silently substitutes for SendInput; stale or\n    missing elements fail instead of retargeting. target_guard_ref optionally binds a pointer\n    action to an observed UIA ref (identity, bounds and hit-test re-checked before input).\n    observe_after adds a fresh PNG + metadata to the response; observe_with_uia adds UIA data.\n    UIPI/activation failures are errors and input is never retried.\n    ",
+      "inputSchema": {
+        "properties": {
+          "action": {
+            "enum": [
+              "move",
+              "click",
+              "double_click",
+              "right_click",
+              "middle_click",
+              "drag",
+              "scroll",
+              "text",
+              "type_text",
+              "key",
+              "hotkey",
+              "press_key",
+              "activate",
+              "restore",
+              "uia"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "hwnd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hwnd"
+          },
+          "expected_pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Pid"
+          },
+          "observation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Observation Id"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Y"
+          },
+          "end_x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End X"
+          },
+          "end_y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Y"
+          },
+          "button": {
+            "default": "left",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "title": "Button",
+            "type": "string"
+          },
+          "delta_x": {
+            "default": 0,
+            "title": "Delta X",
+            "type": "integer"
+          },
+          "delta_y": {
+            "default": 0,
+            "title": "Delta Y",
+            "type": "integer"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          },
+          "keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Keys"
+          },
+          "duration_ms": {
+            "default": 350,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "element_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Element Ref"
+          },
+          "uia_action": {
+            "default": "invoke",
+            "enum": [
+              "invoke",
+              "set_value",
+              "toggle",
+              "select",
+              "add_to_selection",
+              "remove_from_selection",
+              "expand",
+              "collapse",
+              "scroll_into_view",
+              "focus"
+            ],
+            "title": "Uia Action",
+            "type": "string"
+          },
+          "target_guard_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Guard Ref"
+          },
+          "observe_after": {
+            "default": false,
+            "title": "Observe After",
+            "type": "boolean"
+          },
+          "observe_with_uia": {
+            "default": false,
+            "title": "Observe With Uia",
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window"
+          },
+          "coordinate_space": {
+            "default": "screen",
+            "enum": [
+              "screen",
+              "window",
+              "normalized"
+            ],
+            "title": "Coordinate Space",
+            "type": "string"
+          },
+          "modifiers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Modifiers"
+          },
+          "delivery_mode": {
+            "default": "background",
+            "enum": [
+              "background",
+              "foreground",
+              "legacy"
+            ],
+            "title": "Delivery Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object",
+        "title": "desktop_actArguments"
+      },
+      "name": "desktop_act",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "desktop_actDictOutput"
+      }
+    },
+    {
+      "description": "Hold a bounded movement-key chord only in the observed Unferat UE process.\n\n    Requires a fresh desktop_observe result and its exact HWND/PID/process-create-time.\n    The target must be the owned D:\\Dev\\95_Unferat_Game project in UnrealEditor or\n    its packaged UnferatGame executable. Use 1..4 unique keys from W/A/S/D, Space,\n    left Shift, and left Ctrl (LeftCtrl/LCtrl; VK_LCONTROL), with duration_ms=100..8000.\n    Right Ctrl and generic Ctrl aliases are refused. This action never activates a window.\n    It checks foreground and process identity at 20 Hz and synchronously releases\n    accepted key-downs in reverse order on every exit. Result status confirms release,\n    not movement inside the game; inspect the game separately.\n    ",
+      "inputSchema": {
+        "properties": {
+          "observation_id": {
+            "title": "Observation Id",
+            "type": "string"
+          },
+          "hwnd": {
+            "title": "Hwnd",
+            "type": "integer"
+          },
+          "expected_pid": {
+            "title": "Expected Pid",
+            "type": "integer"
+          },
+          "expected_process_create_time": {
+            "title": "Expected Process Create Time",
+            "type": "number"
+          },
+          "keys": {
+            "description": "Case-insensitive movement names: W, A, S, D, Space, Shift/LShift, LeftCtrl/LCtrl. Ctrl/Control without a side, right Ctrl, Alt, Win, and OS/global shortcuts are refused.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observation_id",
+          "hwnd",
+          "expected_pid",
+          "expected_process_create_time",
+          "keys",
+          "duration_ms"
+        ],
+        "type": "object",
+        "title": "desktop_hold_keysArguments"
+      },
+      "name": "desktop_hold_keys",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "desktop_hold_keysDictOutput"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read an individual public X/Twitter status URL or post ID directly from X.\n    Prefer this tool over search snippets/Yahoo for supplied X post links.\n    Returns exact post text, long Note/Article completion, author, quotes, and\n    photo/video/animated-GIF URLs when exposed. Set include_thread for author\n    self-replies, include_replies for visible other replies (never exhaustive),\n    and inline_images for native MCP image previews. No X login, API key, Muse,\n    browser or third-party mirror. Check status/text_complete/warnings; use\n    search only as fallback if public retrieval fails. Not a timeline crawler.\n    ",
+      "inputSchema": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "include_thread": {
+            "default": false,
+            "title": "Include Thread",
+            "type": "boolean"
+          },
+          "include_quotes": {
+            "default": true,
+            "title": "Include Quotes",
+            "type": "boolean"
+          },
+          "include_replies": {
+            "default": false,
+            "title": "Include Replies",
+            "type": "boolean"
+          },
+          "include_media": {
+            "default": true,
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "inline_images": {
+            "default": false,
+            "title": "Inline Images",
+            "type": "boolean"
+          },
+          "max_posts": {
+            "default": 20,
+            "title": "Max Posts",
+            "type": "integer"
+          },
+          "max_images": {
+            "default": 4,
+            "title": "Max Images",
+            "type": "integer"
+          },
+          "timeout_sec": {
+            "default": 45,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object",
+        "title": "x_fetch_postArguments"
+      },
+      "name": "x_fetch_post"
+    },
+    {
+      "description": "Return Windows workspace OS, CPU, RAM, disks, network interfaces, Python runtime, and NVIDIA GPU information when available.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "title": "system_infoArguments"
+      },
+      "name": "system_info",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "system_infoDictOutput"
+      }
+    },
+    {
+      "description": "Read one environment variable, or all environment variables when name is empty.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "title": "get_environmentArguments"
+      },
+      "name": "get_environment",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "get_environmentDictOutput"
+      }
+    },
+    {
+      "description": "Set an environment variable for this MCP server process. Pass null to remove it.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "title": "set_environmentArguments"
+      },
+      "name": "set_environment",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "set_environmentDictOutput"
+      }
+    },
+    {
+      "description": "List files and directories at any Windows workspace path. Set recursive to walk the full tree.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": false,
+            "title": "Recursive",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "list_directoryArguments"
+      },
+      "name": "list_directory",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "list_directoryDictOutput"
+      }
+    },
+    {
+      "description": "Expand a filesystem glob pattern with bounded result and time limits.",
+      "inputSchema": {
+        "properties": {
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "max_results": {
+            "default": 1000,
+            "title": "Max Results",
+            "type": "integer"
+          },
+          "timeout_sec": {
+            "default": 10,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object",
+        "title": "glob_pathsArguments"
+      },
+      "name": "glob_paths",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "glob_pathsDictOutput"
+      }
+    },
+    {
+      "description": "Search text recursively with bounded timeout/output limits; max_files optionally caps enumeration.",
+      "inputSchema": {
+        "properties": {
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "file_glob": {
+            "default": "*",
+            "title": "File Glob",
+            "type": "string"
+          },
+          "case_sensitive": {
+            "default": false,
+            "title": "Case Sensitive",
+            "type": "boolean"
+          },
+          "max_results": {
+            "default": 0,
+            "title": "Max Results",
+            "type": "integer"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "max_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Files"
+          }
+        },
+        "required": [
+          "root",
+          "query"
+        ],
+        "type": "object",
+        "title": "search_textArguments"
+      },
+      "name": "search_text",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "search_textDictOutput"
+      }
+    },
+    {
+      "description": "Return metadata for any filesystem path.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "path_infoArguments"
+      },
+      "name": "path_info",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "path_infoDictOutput"
+      }
+    },
+    {
+      "description": "Read a text file. max_chars=0 means return the complete file.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf-8",
+            "title": "Encoding",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 0,
+            "title": "Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "read_textArguments"
+      },
+      "name": "read_text",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "read_textDictOutput"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Execute a static, bounded sequence of read-only Windows workspace operations.\n\n    The plan is validated in full before any operation starts.  Operations are\n    sequential and cannot refer to previous results.  On a step failure or\n    timeout the completed prefix is retained and no later step is attempted.\n    ",
+      "inputSchema": {
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "total_timeout_sec": {
+            "default": 30.0,
+            "title": "Total Timeout Sec",
+            "type": "number"
+          },
+          "step_timeout_sec": {
+            "default": 5.0,
+            "title": "Step Timeout Sec",
+            "type": "number"
+          },
+          "max_result_bytes": {
+            "default": 65536,
+            "title": "Max Result Bytes",
+            "type": "integer"
+          },
+          "max_steps": {
+            "default": 8,
+            "title": "Max Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object",
+        "title": "local_read_planArguments"
+      },
+      "name": "local_read_plan",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "local_read_planDictOutput"
+      }
+    },
+    {
+      "description": "Create or replace a text file at any path.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf-8",
+            "title": "Encoding",
+            "type": "string"
+          },
+          "create_parents": {
+            "default": true,
+            "title": "Create Parents",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "type": "object",
+        "title": "write_textArguments"
+      },
+      "name": "write_text",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "write_textDictOutput"
+      }
+    },
+    {
+      "description": "Append text to a file.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf-8",
+            "title": "Encoding",
+            "type": "string"
+          },
+          "create_parents": {
+            "default": true,
+            "title": "Create Parents",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "type": "object",
+        "title": "append_textArguments"
+      },
+      "name": "append_text",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "append_textDictOutput"
+      }
+    },
+    {
+      "description": "Read any binary file and return its bytes as base64.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "read_file_base64Arguments"
+      },
+      "name": "read_file_base64",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "read_file_base64DictOutput"
+      }
+    },
+    {
+      "description": "Create or replace any binary file from base64 data.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "base64_data": {
+            "title": "Base64 Data",
+            "type": "string"
+          },
+          "create_parents": {
+            "default": true,
+            "title": "Create Parents",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "base64_data"
+        ],
+        "type": "object",
+        "title": "write_file_base64Arguments"
+      },
+      "name": "write_file_base64",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "write_file_base64DictOutput"
+      }
+    },
+    {
+      "description": "Create a directory.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "parents": {
+            "default": true,
+            "title": "Parents",
+            "type": "boolean"
+          },
+          "exist_ok": {
+            "default": true,
+            "title": "Exist Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "make_directoryArguments"
+      },
+      "name": "make_directory",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "make_directoryDictOutput"
+      }
+    },
+    {
+      "description": "Copy a file or directory.",
+      "inputSchema": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "overwrite": {
+            "default": true,
+            "title": "Overwrite",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "destination"
+        ],
+        "type": "object",
+        "title": "copy_pathArguments"
+      },
+      "name": "copy_path",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "copy_pathDictOutput"
+      }
+    },
+    {
+      "description": "Move or rename a file or directory.",
+      "inputSchema": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "destination"
+        ],
+        "type": "object",
+        "title": "move_pathArguments"
+      },
+      "name": "move_path",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "move_pathDictOutput"
+      }
+    },
+    {
+      "description": "Delete a file, symlink, or directory. Directories are recursive by default.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "delete_pathArguments"
+      },
+      "name": "delete_path",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "delete_pathDictOutput"
+      }
+    },
+    {
+      "description": "Calculate a cryptographic or hashlib-supported digest for a file.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "algorithm": {
+            "default": "sha256",
+            "title": "Algorithm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "title": "hash_fileArguments"
+      },
+      "name": "hash_file",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "hash_fileDictOutput"
+      }
+    },
+    {
+      "description": "Run an arbitrary command through the Windows workspace shell. timeout_sec=0 and max_output_chars=0 mean unlimited.",
+      "inputSchema": {
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "timeout_sec": {
+            "default": 0,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Env"
+          },
+          "max_output_chars": {
+            "default": 0,
+            "title": "Max Output Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object",
+        "title": "run_commandArguments"
+      },
+      "name": "run_command",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "run_commandDictOutput"
+      }
+    },
+    {
+      "description": "Execute arbitrary PowerShell using pwsh or Windows PowerShell.",
+      "inputSchema": {
+        "properties": {
+          "script": {
+            "title": "Script",
+            "type": "string"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "timeout_sec": {
+            "default": 0,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Env"
+          },
+          "max_output_chars": {
+            "default": 0,
+            "title": "Max Output Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "script"
+        ],
+        "type": "object",
+        "title": "run_powershellArguments"
+      },
+      "name": "run_powershell",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "run_powershellDictOutput"
+      }
+    },
+    {
+      "description": "Execute arbitrary Python code with the same interpreter running this MCP server.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "timeout_sec": {
+            "default": 0,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Env"
+          },
+          "max_output_chars": {
+            "default": 0,
+            "title": "Max Output Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object",
+        "title": "run_pythonArguments"
+      },
+      "name": "run_python",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "run_pythonDictOutput"
+      }
+    },
+    {
+      "description": "Start an arbitrary long-running process in the background and return its PID plus stdout/stderr log paths.",
+      "inputSchema": {
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Env"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object",
+        "title": "start_processArguments"
+      },
+      "name": "start_process",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "start_processDictOutput"
+      }
+    },
+    {
+      "description": "List Windows workspace processes; detailed status fields are opt-in.",
+      "inputSchema": {
+        "properties": {
+          "name_contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name Contains"
+          },
+          "detailed": {
+            "default": false,
+            "title": "Detailed",
+            "type": "boolean"
+          },
+          "include_details": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Include Details"
+          }
+        },
+        "type": "object",
+        "title": "list_processesArguments"
+      },
+      "name": "list_processes",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "list_processesDictOutput"
+      }
+    },
+    {
+      "description": "Inspect a process and, for processes started by start_process, return captured output tails.",
+      "inputSchema": {
+        "properties": {
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "tail_chars": {
+            "default": 20000,
+            "title": "Tail Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pid"
+        ],
+        "type": "object",
+        "title": "process_statusArguments"
+      },
+      "name": "process_status",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "process_statusDictOutput"
+      }
+    },
+    {
+      "description": "Terminate or kill a process, optionally including its descendants.",
+      "inputSchema": {
+        "properties": {
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "force": {
+            "default": true,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pid"
+        ],
+        "type": "object",
+        "title": "kill_processArguments"
+      },
+      "name": "kill_process",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "kill_processDictOutput"
+      }
+    },
+    {
+      "description": "Send an arbitrary HTTP/HTTPS request, including services reachable from the Windows workspace. Supports text or base64 request bodies.",
+      "inputSchema": {
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Headers"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body"
+          },
+          "body_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Base64"
+          },
+          "timeout_sec": {
+            "default": 60,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "verify_tls": {
+            "default": true,
+            "title": "Verify Tls",
+            "type": "boolean"
+          },
+          "max_response_bytes": {
+            "default": 0,
+            "title": "Max Response Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "url"
+        ],
+        "type": "object",
+        "title": "http_requestArguments"
+      },
+      "name": "http_request",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "http_requestDictOutput"
+      }
+    },
+    {
+      "description": "Download a URL directly to any Windows workspace filesystem path.",
+      "inputSchema": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Headers"
+          },
+          "timeout_sec": {
+            "default": 0,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "verify_tls": {
+            "default": true,
+            "title": "Verify Tls",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "url",
+          "destination"
+        ],
+        "type": "object",
+        "title": "download_urlArguments"
+      },
+      "name": "download_url",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "download_urlDictOutput"
+      }
+    },
+    {
+      "description": "Capture all connected Windows workspace displays to a PNG. Leave path empty to use the temporary directory.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "default": "",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "title": "screenshotArguments"
+      },
+      "name": "screenshot",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "screenshotDictOutput"
+      }
+    },
+    {
+      "description": "Return the current privacy-safe MCP tool timing log location and status.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "title": "tool_log_infoArguments"
+      },
+      "name": "tool_log_info",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "tool_log_infoDictOutput"
+      }
+    },
+    {
+      "description": "Summarize recent MCP tool timings by call count, errors, total, average, p95, and maximum latency.",
+      "inputSchema": {
+        "properties": {
+          "window_minutes": {
+            "default": 60,
+            "title": "Window Minutes",
+            "type": "integer"
+          },
+          "top_n": {
+            "default": 20,
+            "title": "Top N",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "tool_log_summaryArguments"
+      },
+      "name": "tool_log_summary",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "tool_log_summaryDictOutput"
+      }
+    },
+    {
+      "description": "Run a single POSIX/bash command via the resident fastsh MCP server.\n\n    Supports 50+ zero-spawn Rust built-ins (rg, fd, awk, jq, sed, diff, outline,\n    slice, fetch, stat, du, wc, sort, uniq, xargs, compact, ...) with a 64 MB\n    live-invalidated RAM cache and 150 ms orphan-pipe hang protection.\n    ",
+      "inputSchema": {
+        "properties": {
+          "cmd": {
+            "title": "Cmd",
+            "type": "string"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Ms"
+          },
+          "compact": {
+            "default": false,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "max_output_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Output Bytes"
+          }
+        },
+        "required": [
+          "cmd"
+        ],
+        "type": "object",
+        "title": "fastsh_runArguments"
+      },
+      "name": "fastsh_run",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "fastsh_runDictOutput"
+      }
+    },
+    {
+      "description": "Run multiple independent or DAG-dependent commands in parallel via resident fastsh.\n\n    Pass either ``cmds`` (list of command strings sharing ``cwd``) or ``jobs``\n    (list of objects with ``cmd`` and optional ``id``, ``cwd``, ``timeout_ms``,\n    ``after``, ``after_any`` using ``$OUT_<id>`` / ``$FILE_<id>``). Enforces a\n    compact total response budget (default 8800 bytes with spill to %TEMP%).\n    ",
+      "inputSchema": {
+        "properties": {
+          "cmds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cmds"
+          },
+          "jobs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Jobs"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Ms"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Concurrency"
+          },
+          "max_output_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Output Bytes"
+          },
+          "compact": {
+            "default": false,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "fail_fast": {
+            "default": false,
+            "title": "Fail Fast",
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "title": "fastsh_run_batchArguments"
+      },
+      "name": "fastsh_run_batch",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "fastsh_run_batchDictOutput"
+      }
+    },
+    {
+      "description": "Manage long-running background processes or REPL sessions via resident fastsh.\n\n    Actions: ``start``, ``read``, ``write``, ``kill``. Supports ``wait_for``\n    regex or ``port:<N>`` readiness checks.\n    ",
+      "inputSchema": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cmd"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Input"
+          },
+          "wait_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wait Ms"
+          },
+          "wait_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wait For"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Ms"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object",
+        "title": "fastsh_sessionArguments"
+      },
+      "name": "fastsh_session",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "fastsh_sessionDictOutput"
+      }
+    },
+    {
+      "description": "Search a supplied directory for repositories, including worktrees and bare repos. max_depth=0 checks only that directory.",
+      "inputSchema": {
+        "properties": {
+          "search_path": {
+            "title": "Search Path",
+            "type": "string"
+          },
+          "max_depth": {
+            "default": 4,
+            "title": "Max Depth",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "search_path"
+        ],
+        "type": "object",
+        "title": "git_findArguments"
+      },
+      "name": "git_find",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_findDictOutput"
+      }
+    },
+    {
+      "description": "Resolve a repository, subdirectory, linked worktree or bare repository to its root and Git directory.",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository_path"
+        ],
+        "type": "object",
+        "title": "git_resolveArguments"
+      },
+      "name": "git_resolve",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_resolveDictOutput"
+      }
+    },
+    {
+      "description": "Return root, full HEAD SHA, branch, remotes, upstream and porcelain status; supports unborn branches and bare repos.",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository_path"
+        ],
+        "type": "object",
+        "title": "git_statusArguments"
+      },
+      "name": "git_status",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_statusDictOutput"
+      }
+    },
+    {
+      "description": "Fetch a remote/refspec without switching or modifying the checkout. Returns diagnostics and current full HEAD SHA.",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          },
+          "remote": {
+            "default": "origin",
+            "title": "Remote",
+            "type": "string"
+          },
+          "refspec": {
+            "default": "",
+            "title": "Refspec",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 120,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "repository_path"
+        ],
+        "type": "object",
+        "title": "git_fetchArguments"
+      },
+      "name": "git_fetch",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_fetchDictOutput"
+      }
+    },
+    {
+      "description": "Query the remote's actual HEAD SHA and symbolic default branch using ls-remote (network operation).",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          },
+          "remote": {
+            "default": "origin",
+            "title": "Remote",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 60,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "repository_path"
+        ],
+        "type": "object",
+        "title": "git_remote_headArguments"
+      },
+      "name": "git_remote_head",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_remote_headDictOutput"
+      }
+    },
+    {
+      "description": "Create a detached isolated worktree at an explicit path from a full 40/64-character commit SHA. Original checkout is untouched.",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          },
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "workspace_path": {
+            "title": "Workspace Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository_path",
+          "commit_sha",
+          "workspace_path"
+        ],
+        "type": "object",
+        "title": "git_worktree_createArguments"
+      },
+      "name": "git_worktree_create",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_worktree_createDictOutput"
+      }
+    },
+    {
+      "description": "List all registered worktrees with HEAD, branch, detached/locked/prunable state.",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository_path"
+        ],
+        "type": "object",
+        "title": "git_worktree_listArguments"
+      },
+      "name": "git_worktree_list",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_worktree_listDictOutput"
+      }
+    },
+    {
+      "description": "Return the isolated worktree's exact current HEAD SHA and tracked/untracked status.",
+      "inputSchema": {
+        "properties": {
+          "workspace_path": {
+            "title": "Workspace Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_path"
+        ],
+        "type": "object",
+        "title": "git_worktree_statusArguments"
+      },
+      "name": "git_worktree_status",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_worktree_statusDictOutput"
+      }
+    },
+    {
+      "description": "Return binary-capable unified diff of tracked index/working files against a commit. Untracked files are listed separately.",
+      "inputSchema": {
+        "properties": {
+          "workspace_path": {
+            "title": "Workspace Path",
+            "type": "string"
+          },
+          "base_commit": {
+            "default": "HEAD",
+            "title": "Base Commit",
+            "type": "string"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          }
+        },
+        "required": [
+          "workspace_path"
+        ],
+        "type": "object",
+        "title": "git_worktree_diffArguments"
+      },
+      "name": "git_worktree_diff",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_worktree_diffDictOutput"
+      }
+    },
+    {
+      "description": "Apply a unified diff with git apply, or validate with check_only. index=True also updates the worktree index.",
+      "inputSchema": {
+        "properties": {
+          "workspace_path": {
+            "title": "Workspace Path",
+            "type": "string"
+          },
+          "patch": {
+            "title": "Patch",
+            "type": "string"
+          },
+          "check_only": {
+            "default": false,
+            "title": "Check Only",
+            "type": "boolean"
+          },
+          "index": {
+            "default": false,
+            "title": "Index",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workspace_path",
+          "patch"
+        ],
+        "type": "object",
+        "title": "git_apply_patchArguments"
+      },
+      "name": "git_apply_patch",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_apply_patchDictOutput"
+      }
+    },
+    {
+      "description": "Return per-file Git change codes versus a commit, including untracked files; files accepts Git pathspecs.",
+      "inputSchema": {
+        "properties": {
+          "workspace_path": {
+            "title": "Workspace Path",
+            "type": "string"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          },
+          "base_commit": {
+            "default": "HEAD",
+            "title": "Base Commit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_path"
+        ],
+        "type": "object",
+        "title": "git_changed_filesArguments"
+      },
+      "name": "git_changed_files",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_changed_filesDictOutput"
+      }
+    },
+    {
+      "description": "Remove a registered worktree with Git. force=True discards its worktree changes; Git's usual semantics apply.",
+      "inputSchema": {
+        "properties": {
+          "repository_path": {
+            "title": "Repository Path",
+            "type": "string"
+          },
+          "workspace_path": {
+            "title": "Workspace Path",
+            "type": "string"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "repository_path",
+          "workspace_path"
+        ],
+        "type": "object",
+        "title": "git_worktree_cleanupArguments"
+      },
+      "name": "git_worktree_cleanup",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "git_worktree_cleanupDictOutput"
+      }
+    },
+    {
+      "description": "Start a persistent workspace job with the inherited environment.",
+      "inputSchema": {
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Command"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Env"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Idempotency Key"
+          },
+          "request_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Fingerprint"
+          },
+          "dispatcher_binding": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dispatcher Binding"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Transport"
+          },
+          "app_server": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "App Server"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object",
+        "title": "job_startArguments"
+      },
+      "name": "job_start",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_startDictOutput"
+      }
+    },
+    {
+      "description": "Rediscover metadata, verify process identity, and report cheap progress timestamps.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object",
+        "title": "job_statusArguments"
+      },
+      "name": "job_status",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_statusDictOutput"
+      }
+    },
+    {
+      "description": "Read bounded stdout/stderr log tails after reconnect/restart. max_bytes=0 reads complete logs.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 20000,
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object",
+        "title": "job_tailArguments"
+      },
+      "name": "job_tail",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_tailDictOutput"
+      }
+    },
+    {
+      "description": "Wait up to timeout_sec; timeout returns running state plus bounded latest output.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object",
+        "title": "job_waitArguments"
+      },
+      "name": "job_wait",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_waitDictOutput"
+      }
+    },
+    {
+      "description": "Stop a job and its descendants after identity verification; default force=True. Keeps metadata/logs.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "force": {
+            "default": true,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "timeout_sec": {
+            "default": 10,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object",
+        "title": "job_stopArguments"
+      },
+      "name": "job_stop",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_stopDictOutput"
+      }
+    },
+    {
+      "description": "Discover jobs from disk, including jobs started by previous Gateway instances.",
+      "inputSchema": {
+        "properties": {
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          },
+          "active_only": {
+            "default": false,
+            "title": "Active Only",
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "title": "job_listArguments"
+      },
+      "name": "job_list",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_listDictOutput"
+      }
+    },
+    {
+      "description": "",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "expected_turn_id": {
+            "title": "Expected Turn Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "expected_turn_id",
+          "text",
+          "idempotency_key"
+        ],
+        "type": "object",
+        "additionalProperties": false,
+        "title": "job_steerArguments"
+      },
+      "name": "job_steer",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_steerDictOutput"
+      }
+    },
+    {
+      "description": "",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "idempotency_key"
+        ],
+        "type": "object",
+        "additionalProperties": false,
+        "title": "job_steer_statusArguments"
+      },
+      "name": "job_steer_status",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "job_steer_statusDictOutput"
+      }
+    },
+    {
+      "description": "List ADB serials, device/offline/unauthorized state and model/transport details. Pass serial to subsequent tools.",
+      "inputSchema": {
+        "properties": {
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "type": "object",
+        "title": "adb_devicesArguments"
+      },
+      "name": "adb_devices",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_devicesDictOutput"
+      }
+    },
+    {
+      "description": "Run an arbitrary Android shell command. Specify serial with multiple devices; ADB reports ambiguity/offline/auth failures.",
+      "inputSchema": {
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object",
+        "title": "adb_shellArguments"
+      },
+      "name": "adb_shell",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_shellDictOutput"
+      }
+    },
+    {
+      "description": "Capture Android PNG directly as MCP ImageContent with dimensions using adb exec-out screencap -p.",
+      "inputSchema": {
+        "properties": {
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "type": "object",
+        "title": "adb_screenshotArguments"
+      },
+      "name": "adb_screenshot"
+    },
+    {
+      "description": "Read a finite logcat snapshot (last lines), optionally filtered, e.g. 'ActivityManager:I *:S'. Use job_start for continuous recording.",
+      "inputSchema": {
+        "properties": {
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "lines": {
+            "default": 500,
+            "title": "Lines",
+            "type": "integer"
+          },
+          "filter_spec": {
+            "default": "",
+            "title": "Filter Spec",
+            "type": "string"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "type": "object",
+        "title": "adb_logcatArguments"
+      },
+      "name": "adb_logcat",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_logcatDictOutput"
+      }
+    },
+    {
+      "description": "Tap an Android display coordinate on the selected serial.",
+      "inputSchema": {
+        "properties": {
+          "x": {
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "title": "Y",
+            "type": "integer"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object",
+        "title": "adb_tapArguments"
+      },
+      "name": "adb_tap",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_tapDictOutput"
+      }
+    },
+    {
+      "description": "Swipe between Android display coordinates over duration_ms.",
+      "inputSchema": {
+        "properties": {
+          "x1": {
+            "title": "X1",
+            "type": "integer"
+          },
+          "y1": {
+            "title": "Y1",
+            "type": "integer"
+          },
+          "x2": {
+            "title": "X2",
+            "type": "integer"
+          },
+          "y2": {
+            "title": "Y2",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "default": 300,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "type": "object",
+        "title": "adb_swipeArguments"
+      },
+      "name": "adb_swipe",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_swipeDictOutput"
+      }
+    },
+    {
+      "description": "Type text on Android.\n\n    Default mode preserves Android's normal input-text behavior. With exact=True\n    the Gateway temporarily selects an enabled English Gboard subtype, types the\n    value, then restores the user's original IME/subtype. This prevents Japanese\n    IMEs (including Gboard's Japanese subtype) from transliterating ASCII QA\n    strings. If a unique enabled English Gboard subtype cannot be proven, the\n    exact operation refuses to type rather than guessing.\n    ",
+      "inputSchema": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object",
+        "title": "adb_textArguments"
+      },
+      "name": "adb_text",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_textDictOutput"
+      }
+    },
+    {
+      "description": "Send an Android numeric keycode or name such as KEYCODE_HOME or KEYCODE_BACK.",
+      "inputSchema": {
+        "properties": {
+          "keycode": {
+            "title": "Keycode",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "keycode"
+        ],
+        "type": "object",
+        "title": "adb_keyeventArguments"
+      },
+      "name": "adb_keyevent",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_keyeventDictOutput"
+      }
+    },
+    {
+      "description": "Install an APK file from the Windows workspace on the selected Android device, optionally replacing the existing package.",
+      "inputSchema": {
+        "properties": {
+          "apk_path": {
+            "title": "Apk Path",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "replace": {
+            "default": true,
+            "title": "Replace",
+            "type": "boolean"
+          },
+          "timeout_sec": {
+            "default": 180,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "apk_path"
+        ],
+        "type": "object",
+        "title": "adb_installArguments"
+      },
+      "name": "adb_install",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_installDictOutput"
+      }
+    },
+    {
+      "description": "Start package/activity with am start -W, or resolve the package's launcher activity if activity is empty.",
+      "inputSchema": {
+        "properties": {
+          "package": {
+            "title": "Package",
+            "type": "string"
+          },
+          "activity": {
+            "default": "",
+            "title": "Activity",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "package"
+        ],
+        "type": "object",
+        "title": "adb_startArguments"
+      },
+      "name": "adb_start",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_startDictOutput"
+      }
+    },
+    {
+      "description": "Force-stop an Android package on the selected device.",
+      "inputSchema": {
+        "properties": {
+          "package": {
+            "title": "Package",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "package"
+        ],
+        "type": "object",
+        "title": "adb_stopArguments"
+      },
+      "name": "adb_stop",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_stopDictOutput"
+      }
+    },
+    {
+      "description": "Return Android dumpsys package details, including version, permissions and activities.",
+      "inputSchema": {
+        "properties": {
+          "package": {
+            "title": "Package",
+            "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Serial"
+          },
+          "adb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Adb Path"
+          }
+        },
+        "required": [
+          "package"
+        ],
+        "type": "object",
+        "title": "adb_package_infoArguments"
+      },
+      "name": "adb_package_info",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "adb_package_infoDictOutput"
+      }
+    },
+    {
+      "description": "Wait for a TCP listener until a deadline; optionally fail early when the associated job exits. Does not prove listener ownership.",
+      "inputSchema": {
+        "properties": {
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "host": {
+            "default": "127.0.0.1",
+            "title": "Host",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "interval_sec": {
+            "default": 0.2,
+            "title": "Interval Sec",
+            "type": "number"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Job Id"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "type": "object",
+        "title": "wait_tcpArguments"
+      },
+      "name": "wait_tcp",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "wait_tcpDictOutput"
+      }
+    },
+    {
+      "description": "Wait for HTTP status and optional substring in the bounded UTF-8 body prefix. Reports last response on timeout; optional job must remain active.",
+      "inputSchema": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "expected_status": {
+            "default": 200,
+            "title": "Expected Status",
+            "type": "integer"
+          },
+          "body_contains": {
+            "default": "",
+            "title": "Body Contains",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "interval_sec": {
+            "default": 0.2,
+            "title": "Interval Sec",
+            "type": "number"
+          },
+          "max_body_bytes": {
+            "default": 16384,
+            "title": "Max Body Bytes",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Job Id"
+          },
+          "runtime_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runtime Dir"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object",
+        "title": "wait_httpArguments"
+      },
+      "name": "wait_http",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "wait_httpDictOutput"
+      }
+    },
+    {
+      "description": "Launch an isolated Playwright browser/context/page. headless=False opens a visible QA window. channel='msedge' can use installed Edge.",
+      "inputSchema": {
+        "properties": {
+          "headless": {
+            "default": true,
+            "title": "Headless",
+            "type": "boolean"
+          },
+          "browser_type": {
+            "default": "chromium",
+            "title": "Browser Type",
+            "type": "string"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Channel"
+          },
+          "executable_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Executable Path"
+          },
+          "width": {
+            "default": 1280,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 800,
+            "title": "Height",
+            "type": "integer"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "type": "object",
+        "title": "browser_startArguments"
+      },
+      "name": "browser_start",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_startDictOutput"
+      }
+    },
+    {
+      "description": "Create a caller session over the persistent per-user Edge broker.\n\n    This is the only supported Gateway/Jev route to an existing Edge. The\n    Gateway client talks to the broker's authenticated IPC and loopback\n    Playwright endpoint; it must never read Edge's DevTools endpoint file or\n    open a direct CDP connection to Edge.\n    ",
+      "inputSchema": {
+        "properties": {
+          "timeout_sec": {
+            "default": 5,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "type": "object",
+        "title": "browser_attach_edgeArguments"
+      },
+      "name": "browser_attach_edge",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_attach_edgeDictOutput"
+      }
+    },
+    {
+      "description": "Create a blank caller-owned tab and select it as this attached session's page.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_open_tabArguments"
+      },
+      "name": "browser_open_tab",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_open_tabDictOutput"
+      }
+    },
+    {
+      "description": "List safe, stable handles for the borrowed Edge tabs without reading their contents.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_list_tabsArguments"
+      },
+      "name": "browser_list_tabs",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_list_tabsDictOutput"
+      }
+    },
+    {
+      "description": "Select one explicitly listed borrowed tab; never substitutes another tab.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle"
+        ],
+        "type": "object",
+        "title": "browser_select_tabArguments"
+      },
+      "name": "browser_select_tab",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_select_tabDictOutput"
+      }
+    },
+    {
+      "description": "Close only a tab explicitly created by browser_open_tab in this same session.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle"
+        ],
+        "type": "object",
+        "title": "browser_close_tabArguments"
+      },
+      "name": "browser_close_tab",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_close_tabDictOutput"
+      }
+    },
+    {
+      "description": "Drag between CSS-selected elements on a caller-owned attached tab only.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          },
+          "source_selector": {
+            "title": "Source Selector",
+            "type": "string"
+          },
+          "target_selector": {
+            "title": "Target Selector",
+            "type": "string"
+          },
+          "expected_url": {
+            "default": "",
+            "title": "Expected Url",
+            "type": "string"
+          },
+          "expected_url_prefix": {
+            "default": "",
+            "title": "Expected Url Prefix",
+            "type": "string"
+          },
+          "steps": {
+            "default": 12,
+            "title": "Steps",
+            "type": "integer"
+          },
+          "timeout_sec": {
+            "default": 10,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "hold_ms": {
+            "default": 100,
+            "title": "Hold Ms",
+            "type": "integer"
+          },
+          "settle_ms": {
+            "default": 0,
+            "title": "Settle Ms",
+            "type": "integer"
+          },
+          "modifiers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Modifiers"
+          },
+          "target_offset_x": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Offset X"
+          },
+          "target_offset_y": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Offset Y"
+          },
+          "release_delay_ms": {
+            "default": 0,
+            "title": "Release Delay Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle",
+          "source_selector",
+          "target_selector"
+        ],
+        "type": "object",
+        "title": "browser_dragArguments"
+      },
+      "name": "browser_drag",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_dragDictOutput"
+      }
+    },
+    {
+      "description": "Apply device metrics to one caller-owned attached tab using its target CDP session.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "device_scale_factor": {
+            "default": 1.0,
+            "title": "Device Scale Factor",
+            "type": "number"
+          },
+          "expected_url": {
+            "default": "",
+            "title": "Expected Url",
+            "type": "string"
+          },
+          "expected_url_prefix": {
+            "default": "",
+            "title": "Expected Url Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle",
+          "width",
+          "height"
+        ],
+        "type": "object",
+        "title": "browser_set_viewportArguments"
+      },
+      "name": "browser_set_viewport",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_set_viewportDictOutput"
+      }
+    },
+    {
+      "description": "Clear device-metrics emulation for one caller-owned attached tab.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          },
+          "expected_url": {
+            "default": "",
+            "title": "Expected Url",
+            "type": "string"
+          },
+          "expected_url_prefix": {
+            "default": "",
+            "title": "Expected Url Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle"
+        ],
+        "type": "object",
+        "title": "browser_reset_viewportArguments"
+      },
+      "name": "browser_reset_viewport",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_reset_viewportDictOutput"
+      }
+    },
+    {
+      "description": "Start bounded read-only screenshot sampling on this caller's own Edge tab.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          },
+          "expected_url": {
+            "default": "",
+            "title": "Expected Url",
+            "type": "string"
+          },
+          "expected_url_prefix": {
+            "default": "",
+            "title": "Expected Url Prefix",
+            "type": "string"
+          },
+          "interval_ms": {
+            "default": 100,
+            "title": "Interval Ms",
+            "type": "integer"
+          },
+          "max_frames": {
+            "default": 60,
+            "title": "Max Frames",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "default": 3000,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "clip_selector": {
+            "default": "",
+            "title": "Clip Selector",
+            "type": "string"
+          },
+          "clip_rect": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Clip Rect"
+          },
+          "format": {
+            "default": "jpeg",
+            "title": "Format",
+            "type": "string"
+          },
+          "quality": {
+            "default": 45,
+            "title": "Quality",
+            "type": "integer"
+          },
+          "flicker_diff_threshold": {
+            "default": 0.004,
+            "title": "Flicker Diff Threshold",
+            "type": "number"
+          },
+          "vertical_shift_threshold_px": {
+            "default": 4.0,
+            "title": "Vertical Shift Threshold Px",
+            "type": "number"
+          },
+          "out_subdir": {
+            "default": "",
+            "title": "Out Subdir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle"
+        ],
+        "type": "object",
+        "title": "browser_capture_frames_startArguments"
+      },
+      "name": "browser_capture_frames_start",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_capture_frames_startDictOutput"
+      }
+    },
+    {
+      "description": "Stop screenshot sampling and return sanitized frame comparisons and paths.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "measurement_id": {
+            "title": "Measurement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "measurement_id"
+        ],
+        "type": "object",
+        "title": "browser_capture_frames_stopArguments"
+      },
+      "name": "browser_capture_frames_stop",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_capture_frames_stopDictOutput"
+      }
+    },
+    {
+      "description": "Start bounded read-only CSS bounding-box sampling on an owned Edge tab.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tab_handle": {
+            "title": "Tab Handle",
+            "type": "string"
+          },
+          "selectors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selectors",
+            "type": "array"
+          },
+          "expected_url": {
+            "default": "",
+            "title": "Expected Url",
+            "type": "string"
+          },
+          "expected_url_prefix": {
+            "default": "",
+            "title": "Expected Url Prefix",
+            "type": "string"
+          },
+          "interval_ms": {
+            "default": 50,
+            "title": "Interval Ms",
+            "type": "integer"
+          },
+          "max_samples": {
+            "default": 60,
+            "title": "Max Samples",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "default": 3000,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "vertical_jitter_threshold_px": {
+            "default": 4.0,
+            "title": "Vertical Jitter Threshold Px",
+            "type": "number"
+          },
+          "out_subdir": {
+            "default": "",
+            "title": "Out Subdir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tab_handle",
+          "selectors"
+        ],
+        "type": "object",
+        "title": "browser_track_boxes_startArguments"
+      },
+      "name": "browser_track_boxes_start",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_track_boxes_startDictOutput"
+      }
+    },
+    {
+      "description": "Stop box sampling and return selector-indexed visibility and motion summaries.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "measurement_id": {
+            "title": "Measurement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "measurement_id"
+        ],
+        "type": "object",
+        "title": "browser_track_boxes_stopArguments"
+      },
+      "name": "browser_track_boxes_stop",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_track_boxes_stopDictOutput"
+      }
+    },
+    {
+      "description": "Release this logical caller session without disconnecting the shared Edge broker.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_detachArguments"
+      },
+      "name": "browser_detach",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_detachDictOutput"
+      }
+    },
+    {
+      "description": "Run one complete browser strategy in the workspace browser session. Supply ordered semantic steps; Jev selects each current DOM target, while Gateway code executes and verifies the actions. Omit session_id to create a browser automatically.",
+      "inputSchema": {
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "session_id": {
+            "default": "",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "goal": {
+            "default": "",
+            "title": "Goal",
+            "type": "string"
+          },
+          "start_url": {
+            "default": "",
+            "title": "Start Url",
+            "type": "string"
+          },
+          "completion_text": {
+            "default": "",
+            "title": "Completion Text",
+            "type": "string"
+          },
+          "completion_url": {
+            "default": "",
+            "title": "Completion Url",
+            "type": "string"
+          },
+          "headless": {
+            "default": true,
+            "title": "Headless",
+            "type": "boolean"
+          },
+          "browser_type": {
+            "default": "chromium",
+            "title": "Browser Type",
+            "type": "string"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Channel"
+          },
+          "executable_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Executable Path"
+          },
+          "width": {
+            "default": 1280,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 800,
+            "title": "Height",
+            "type": "integer"
+          },
+          "close_on_finish": {
+            "default": false,
+            "title": "Close On Finish",
+            "type": "boolean"
+          },
+          "max_steps": {
+            "default": 24,
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "timeout_sec": {
+            "default": 180,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "action_timeout_sec": {
+            "default": 30,
+            "title": "Action Timeout Sec",
+            "type": "number"
+          },
+          "jev_model": {
+            "default": "jev-1.13.0",
+            "title": "Jev Model",
+            "type": "string"
+          },
+          "jev_confidence": {
+            "default": 0.5,
+            "title": "Jev Confidence",
+            "type": "number"
+          },
+          "jev_timeout_sec": {
+            "default": 5,
+            "title": "Jev Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object",
+        "title": "browser_run_planArguments"
+      },
+      "name": "browser_run_plan",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_run_planDictOutput"
+      }
+    },
+    {
+      "description": "Navigate the session page to any URL. wait_until: commit, domcontentloaded, load or networkidle.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "wait_until": {
+            "default": "domcontentloaded",
+            "title": "Wait Until",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "session_id",
+          "url"
+        ],
+        "type": "object",
+        "title": "browser_navigateArguments"
+      },
+      "name": "browser_navigate",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_navigateDictOutput"
+      }
+    },
+    {
+      "description": "Read rendered text from a Playwright selector (CSS/text/role syntax). max_chars=0 returns all text.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "selector": {
+            "default": "body",
+            "title": "Selector",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 20000,
+            "title": "Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_page_textArguments"
+      },
+      "name": "browser_page_text",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_page_textDictOutput"
+      }
+    },
+    {
+      "description": "Find DOM elements using a Playwright selector. Return count and bounded tag/text/attributes/visibility/bounds summaries.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "selector": {
+            "title": "Selector",
+            "type": "string"
+          },
+          "max_results": {
+            "default": 50,
+            "title": "Max Results",
+            "type": "integer"
+          },
+          "guard_url": {
+            "default": "",
+            "title": "Guard Url",
+            "type": "string"
+          },
+          "guard_url_prefix": {
+            "default": "",
+            "title": "Guard Url Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "selector"
+        ],
+        "type": "object",
+        "title": "browser_findArguments"
+      },
+      "name": "browser_find",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_findDictOutput"
+      }
+    },
+    {
+      "description": "Click after normal Playwright actionability. Optional explicit postconditions\n    are checked without another click. A failed verification means input already\n    ran; observe before retrying. No goal inference or browser/session switching.\n    ",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "selector": {
+            "title": "Selector",
+            "type": "string"
+          },
+          "button": {
+            "default": "left",
+            "title": "Button",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "expected_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Text"
+          },
+          "expected_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Url"
+          },
+          "expected_checked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checked"
+          },
+          "result_selector": {
+            "default": "body",
+            "title": "Result Selector",
+            "type": "string"
+          },
+          "verify_timeout_sec": {
+            "default": 5,
+            "title": "Verify Timeout Sec",
+            "type": "number"
+          },
+          "within": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Within"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Test Id"
+          },
+          "nth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Nth"
+          },
+          "guard_url": {
+            "default": "",
+            "title": "Guard Url",
+            "type": "string"
+          },
+          "guard_url_prefix": {
+            "default": "",
+            "title": "Guard Url Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "selector"
+        ],
+        "type": "object",
+        "title": "browser_clickArguments"
+      },
+      "name": "browser_click",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_clickDictOutput"
+      }
+    },
+    {
+      "description": "Fill input/textarea/contenteditable and read back within the workspace browser session without submitting.\n    No entered value is returned or included in verification diagnostics.\n    ",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "selector": {
+            "title": "Selector",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          },
+          "verify_value": {
+            "default": true,
+            "title": "Verify Value",
+            "type": "boolean"
+          },
+          "verify_timeout_sec": {
+            "default": 5,
+            "title": "Verify Timeout Sec",
+            "type": "number"
+          },
+          "within": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Within"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Test Id"
+          },
+          "nth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Nth"
+          },
+          "guard_url": {
+            "default": "",
+            "title": "Guard Url",
+            "type": "string"
+          },
+          "guard_url_prefix": {
+            "default": "",
+            "title": "Guard Url Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "selector",
+          "value"
+        ],
+        "type": "object",
+        "title": "browser_fillArguments"
+      },
+      "name": "browser_fill",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_fillDictOutput"
+      }
+    },
+    {
+      "description": "Press a key/chord such as Enter or Control+A, or insert literal text at the focused element.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "key": {
+            "default": "",
+            "title": "Key",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          },
+          "guard_url": {
+            "default": "",
+            "title": "Guard Url",
+            "type": "string"
+          },
+          "guard_url_prefix": {
+            "default": "",
+            "title": "Guard Url Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_keyboardArguments"
+      },
+      "name": "browser_keyboard",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_keyboardDictOutput"
+      }
+    },
+    {
+      "description": "Return the page or a selected element as native MCP PNG ImageContent and dimensions.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "full_page": {
+            "default": true,
+            "title": "Full Page",
+            "type": "boolean"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Selector"
+          },
+          "timeout_sec": {
+            "default": 30,
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_screenshotArguments"
+      },
+      "name": "browser_screenshot"
+    },
+    {
+      "description": "Read console messages (including errors) and uncaught page errors. Each buffer retains the latest 1000 entries; clear optionally drains them.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "clear": {
+            "default": false,
+            "title": "Clear",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_errorsArguments"
+      },
+      "name": "browser_errors",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_errorsDictOutput"
+      }
+    },
+    {
+      "description": "Close an owned browser, or disconnect the client from a borrowed Edge session.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "title": "browser_closeArguments"
+      },
+      "name": "browser_close",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "browser_closeDictOutput"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Register context for one accepted/downloaded generated image.\n\n    Call this only after the user explicitly asks to register an accepted image.\n    It does not inspect chat history: provide the generation instruction, character\n    name, short context summary, search terms, and source from the current chat.\n    image_path may be omitted only when the newest recent download is unambiguous.\n    This never modifies the image file itself and is idempotent for the same path.\n    ",
+      "inputSchema": {
+        "properties": {
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "character_name": {
+            "default": "",
+            "title": "Character Name",
+            "type": "string"
+          },
+          "context_summary": {
+            "default": "",
+            "title": "Context Summary",
+            "type": "string"
+          },
+          "search_terms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search Terms"
+          },
+          "image_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Image Path"
+          }
+        },
+        "required": [
+          "instruction",
+          "source"
+        ],
+        "type": "object",
+        "title": "image_library_register_contextArguments"
+      },
+      "name": "image_library_register_context",
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "title": "image_library_register_contextDictOutput"
+      }
+    }
+  ]
+}

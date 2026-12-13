@@ -266,7 +266,8 @@ for function in image_library.TOOLS:
 
 
 def main() -> None:
-    mcp.run()
+    from .launcher import main as launch
+    launch()
 
 
 if __name__ == "__main__":

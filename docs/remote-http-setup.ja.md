@@ -6,13 +6,13 @@ This repository is sufficient. No other Gateway repository is required. ChatGPT 
 
 Windows 上のセットアップを任されたエージェントは、希望するサービスだけを選び、既存の接続を壊さずに次の順序で作業してください。
 
-1. Python 3.10+ を用意し、リポジトリで `scripts/setup_windows.ps1` を実行する。
+1. README 記載の Rust・Windows ビルド環境と Python 3.10+ を用意し、リポジトリで `scripts/setup_windows.ps1` を実行する。
 2. 利用者が既存の DDNS / HTTPS 公開先を持っていれば、そのホストを使う。指定がなければ cloudflared を用意し、Quick Tunnel を使う。
 3. `scripts/setup_remote_http.ps1` を実行して、必要な認証情報の生成、常駐タスク登録、疎通確認を行う。
 4. Gemini 等の連携画面で、生成された接続先を登録する。本人のログイン・認可が必要なら、その画面を開いて操作を依頼する。
 5. AI 側から実際に MCP ツールを呼び出し、Gateway の監査ログと照合する。未認証の HTTP 401 は正常な到達確認だが、接続完了とは区別する。
 
-秘密情報を会話やコミットに含めない。すべてのツールは従来と同じ実装・権限で提供される。新しいツール制限や操作承認機構はない。
+秘密情報を会話やコミットに含めない。[Rust 版](rust-migration.ja.md) でも既存のツール契約と権限を維持する。新しいツール制限や操作承認機構はない。
 
 ## 1. 公開経路の選択
 

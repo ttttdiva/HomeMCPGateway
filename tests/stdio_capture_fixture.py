@@ -2,6 +2,7 @@
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 import runpy
+import sys
 from unittest.mock import patch
 
 from PIL import Image
@@ -28,4 +29,5 @@ if __name__ == "__main__":
                 return {"ok": True, "raw": out.getvalue()}
             return original(args, serial, adb_path, timeout_sec)
         stack.enter_context(patch.object(android, "_adb", side_effect=adb_backend))
+        stack.enter_context(patch.object(sys, "argv", ["gateway_stdio.py", "--reference"]))
         runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "gateway_stdio.py"), run_name="__main__")

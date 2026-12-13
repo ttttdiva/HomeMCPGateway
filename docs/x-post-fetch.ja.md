@@ -1,6 +1,6 @@
 # X公開ポスト取得ツール
 
-`x_fetch_post` は、Xの個別公開ポストをWindows上のGatewayから直接取得する読み取り専用MCPツールです。Muse本体・XのCookie・APIキー・ブラウザ・第三者のミラーサービスに依存せず、既存のhttpx/Pillowを利用します。
+`x_fetch_post` は、Xの個別公開ポストをWindows上のGatewayから直接取得する読み取り専用MCPツールです。Muse本体・XのCookie・APIキー・ブラウザ・第三者のミラーサービスに依存せず、通常版ではRustのreqwestとimageを、切戻し用Python版ではhttpxとPillowを利用します。
 
 ## 利用方法
 

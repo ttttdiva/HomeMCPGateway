@@ -34,7 +34,7 @@ Muse           ── HTTPS (Cloudflare Tunnel 等) ─┘    デスクトップ
 
 ## 共通の準備
 
-Windows と Python 3.10 以上が必要です。
+通常運用は Rust（rmcp・Axum・Tokio）です。[移行手順と切戻し](docs/rust-migration.ja.md) を参照してください。Windows、rustup（Rust 1.100.1）、MSVC ビルドツール、CMake、PowerShell 7、Python 3.10 以上が必要です。Python はブラウザー・画面操作・永続ジョブ等の専用ワーカーに使用します。
 
 ```powershell
 git clone https://github.com/ttttdiva/HomeMCPGateway
@@ -111,7 +111,7 @@ Gemini の手動 OAuth クライアント登録は専用スクリプトで行え
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pytest -q
+pwsh -NoProfile -File scripts/check.ps1 -Full
 ```
 
 ## fastsh 統合（Windows 高速コマンド実行）
@@ -126,7 +126,7 @@ Gemini の手動 OAuth クライアント登録は専用スクリプトで行え
 
 `search_text` は構造化出力を得るため既存の ripgrep を使用し、`run_command` と `run_powershell` はそれぞれのシェルで動きます。fastsh の組み込み検索、集計、並列バッチを使う場合は上記のツールを選択してください。
 
-`git_status` は条件を満たす Windows のチェックアウトで、ディレクトリと参照情報の確認を fastsh で並列実行します。応答や環境が条件を満たさない場合は直接 Git を実行します。
+通常版の `git_status` は Tokio で複数の Git 照会を並行実行します。
 
 環境変数:
 - `HOME_MCP_FASTSH_ENABLED`（既定: `1`、`0` で無効化）

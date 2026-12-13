@@ -99,6 +99,21 @@ class MailboxTests(unittest.TestCase):
         self.assertEqual(mailbox.read_state(self.directory, request["request_id"])["reason"], "stopping")
         self.assertEqual(mailbox.steer_evidence(self.directory)[0]["state"], "rejected")
 
+    @unittest.skipUnless(os.name == "nt", "Windows byte-range locks")
+    def test_lock_initialization_is_inside_the_locked_region(self):
+        import msvcrt
+        events = []
+        lock = msvcrt.locking
+
+        def record(fd, mode, size):
+            events.append((mode, os.fstat(fd).st_size))
+            return lock(fd, mode, size)
+
+        with patch.object(msvcrt, "locking", side_effect=record):
+            with mailbox.admission_lock(self.directory):
+                pass
+        self.assertEqual(events, [(msvcrt.LK_NBLCK, 0), (msvcrt.LK_UNLCK, 1)])
+
     def test_crossprocess_admission_cap_eight(self):
         script = """from pathlib import Path
 import sys

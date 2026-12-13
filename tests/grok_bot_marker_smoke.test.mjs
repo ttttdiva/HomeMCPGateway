@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createCipheriv } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import {
   EXPECTED_REPLY,
   OPERATION_ID,
   PROMPT,
-  createLedgerCall,
+  createLedgerCall as createAdapter,
   main,
   resolveGrokBot,
   runGrokBotMarkerReconciliation,
@@ -17,6 +18,16 @@ import {
 } from "../scripts/grok_bot_marker_smoke.mjs";
 import { runAuthenticatedListAction } from "../scripts/grok_bot_list_probe.mjs";
 
+
+// 本番の実行ファイル選択には触れず、テストだけ検証用 Python を共有する。
+function createLedgerCall(options) {
+  if (!process.env.LOCAL_CHECK_PYTHON) return createAdapter(options);
+  return createAdapter({
+    ...options,
+    execFileSyncImpl: (_exe, args, settings) =>
+      execFileSync(process.env.LOCAL_CHECK_PYTHON, ["-B", ...args], settings),
+  });
+}
 
 const ENSURE_URL = "https://api2.cursor.sh/aiserver.v1.GrokBotService/EnsureSandBox";
 const STORAGE_KEY = Buffer.alloc(32, 0x45);

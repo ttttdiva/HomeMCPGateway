@@ -34,7 +34,7 @@ Just ask in chat, and the AI does things like this on the Windows machine runnin
 
 ## Common setup
 
-Requires Windows and Python 3.10+.
+Requires Windows, rustup (Rust 1.100.1), MSVC build tools, CMake, PowerShell 7 and Python 3.10+. The default server uses Rust, rmcp, Axum and Tokio. Python workers handle browser and desktop automation and persistent jobs.
 
 ```powershell
 git clone https://github.com/ttttdiva/HomeMCPGateway

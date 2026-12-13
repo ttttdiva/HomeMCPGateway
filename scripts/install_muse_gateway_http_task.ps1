@@ -27,10 +27,12 @@ foreach ($RequiredPath in @($Python, $Entry, (Join-Path $SecretsRoot 'path.secre
     }
 }
 
+. (Join-Path $PSScriptRoot 'native_listener.ps1')
 function Get-MuseGatewayListenerPid {
     $listener = Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort 8765 -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return $null }
     $process = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"
+    if ((Test-NativeGatewayListener $process $Root http 8765) -and $process.CommandLine -match '\s--enable-muse-bearer-only(?:\s|$)') { return [int]$listener.OwningProcess }
     if (-not $process -or $process.Name -ne 'python.exe') {
         throw 'Port 8765 is occupied by an unknown process; the task was left unchanged.'
     }

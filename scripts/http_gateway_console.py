@@ -48,6 +48,15 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.port <= 65535 or args.heartbeat_seconds < 5:
         parser.error("Invalid port or heartbeat interval.")
     backend_args = args.backend_args[1:] if args.backend_args[:1] == ["--"] else args.backend_args
+    command = [args.python, args.entry]
+    # 任意指定された別サーバーや限定プロファイルには適用しない。
+    for script, mode in (("gateway_muse_http.py", "http"), ("gateway_gemini_http.py", "gemini")):
+        if Path(args.entry).resolve() == Path(__file__).resolve().with_name(script):
+            from native_runtime import selected
+            native = selected()
+            if native:
+                command = [str(native), mode]
+            break
     stdout_log = Path(args.log)
     stderr_log = Path(args.stderr_log)
     if not stdout_log.parent.is_dir() or not stderr_log.parent.is_dir():
@@ -93,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         with stdout_log.open("wb") as out, stderr_log.open("wb") as err:
             creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             child = subprocess.Popen(
-                [args.python, args.entry, *backend_args],
+                [*command, *backend_args],
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,

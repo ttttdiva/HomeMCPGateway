@@ -137,6 +137,13 @@ try {
     # tunnel-client parses this command with shell quoting; forward slashes avoid
     # Windows backslashes being consumed as escape characters.
     $McpCommand = '"' + $Python.Replace('\', '/') + '" "' + $McpEntry.Replace('\', '/') + '"'
+    if ($McpEntry -eq (Join-Path $PSScriptRoot 'gateway_stdio.py') -and -not $env:HOME_MCP_PROFILE) {
+        $Engine = & $Python -B (Join-Path $PSScriptRoot 'native_runtime.py') status
+        if ($LASTEXITCODE -ne 0 -or !$Engine) { throw 'Gateway runtime selection failed.' }
+        if ($Engine -ne 'python') {
+            $McpCommand = '"' + $Engine.Replace('\','/') + '" stdio'
+        }
+    }
     $RuntimeRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RuntimeRoot)
     $SupervisorStatusPath = Join-Path $RuntimeRoot 'supervisor-status.json'
     $SupervisorLogPath = Join-Path $RuntimeRoot 'supervisor.log'

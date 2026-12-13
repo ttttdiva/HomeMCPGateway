@@ -72,7 +72,8 @@ class BrowserPostconditionTests(unittest.IsolatedAsyncioTestCase):
 class BrowserPostconditionStdioTests(unittest.IsolatedAsyncioTestCase):
     async def test_schema_and_real_wire_roundtrip(self):
         root = Path(__file__).resolve().parents[1]
-        params = StdioServerParameters(command=sys.executable, args=[str(root/'scripts/gateway_stdio.py')])
+        params = StdioServerParameters(command=sys.executable, args=[str(root/'scripts/gateway_stdio.py')],
+                                       env={"HOME_MCP_TOOL_LOG": "0"})
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()

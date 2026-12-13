@@ -18,7 +18,8 @@ class DesktopActionStdioTests(unittest.TestCase):
     def test_mixed_response_schema_and_png(self):
         async def check():
             fixture = Path(__file__).with_name("stdio_action_fixture.py")
-            params = StdioServerParameters(command=sys.executable, args=[str(fixture)])
+            params = StdioServerParameters(command=sys.executable, args=[str(fixture)],
+                                           env={"HOME_MCP_TOOL_LOG": "0"})
             with anyio.fail_after(30):
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as session:
@@ -77,7 +78,8 @@ class DesktopActionStdioTests(unittest.TestCase):
             initial = state()
             target = {"hwnd": initial["hwnd"], "expected_pid": initial["pid"]}
             launcher = Path(__file__).resolve().parents[1] / "scripts/gateway_stdio.py"
-            params = StdioServerParameters(command=sys.executable, args=[str(launcher)])
+            params = StdioServerParameters(command=sys.executable, args=[str(launcher)],
+                                           env={"HOME_MCP_TOOL_LOG": "0"})
             report = {"transport": "new source, separate MCP stdio", "steps": []}
             with anyio.fail_after(60):
                 async with stdio_client(params) as (read, write):

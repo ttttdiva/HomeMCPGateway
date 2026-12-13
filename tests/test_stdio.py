@@ -142,7 +142,7 @@ class StdioTests(unittest.TestCase):
         async def check():
             root = Path(__file__).resolve().parents[1]
             launcher = root / "scripts" / "jev_browser_stdio.py"
-            params = StdioServerParameters(command=sys.executable, args=[str(launcher)])
+            params = StdioServerParameters(command=sys.executable, args=[str(launcher)], env={"HOME_MCP_TOOL_LOG": "0"})
             with anyio.fail_after(30):
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as session:
@@ -242,7 +242,7 @@ class StdioTests(unittest.TestCase):
     def test_images_and_browser_over_real_mcp(self):
         async def check(url):
             fixture = Path(__file__).with_name("stdio_capture_fixture.py").resolve()
-            params = StdioServerParameters(command=sys.executable, args=[str(fixture)])
+            params = StdioServerParameters(command=sys.executable, args=[str(fixture)], env={"HOME_MCP_TOOL_LOG": "0"})
             async with stdio_client(params) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -285,7 +285,7 @@ class StdioTests(unittest.TestCase):
     def test_job_reconnect_after_gateway_shutdown(self):
         async def check(runtime):
             launcher = Path(__file__).resolve().parents[1] / "scripts" / "gateway_stdio.py"
-            params = StdioServerParameters(command=sys.executable, args=[str(launcher)])
+            params = StdioServerParameters(command=sys.executable, args=[str(launcher)], env={"HOME_MCP_TOOL_LOG": "0"})
             async with stdio_client(params) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()

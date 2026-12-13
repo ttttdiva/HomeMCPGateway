@@ -124,7 +124,7 @@ def test_run_check_is_serialized_to_one_runner_call(writable_env):
         def __call__(self, *args, **kwargs):
             self.calls.append({"args": args, "kwargs": kwargs})
             started.set()
-            release.wait(timeout=2)
+            assert release.wait(timeout=30)
             return {"returncode": 0, "stdout": "ok", "stderr": ""}
 
     runner = BlockingRunner()
@@ -144,9 +144,12 @@ def test_run_check_is_serialized_to_one_runner_call(writable_env):
 
     first = threading.Thread(target=run_first)
     first.start()
-    assert started.wait(timeout=2)
-    assert_error_code(lambda: invoke(service, "run_check", name="pytest", args=["tests/example.py", "-q"]), "busy")
-    first.join(timeout=3)
+    try:
+        assert started.wait(timeout=15)
+        assert_error_code(lambda: invoke(service, "run_check", name="pytest", args=["tests/example.py", "-q"]), "busy")
+    finally:
+        release.set()
+        first.join(timeout=10)
     assert not first.is_alive()
     assert first_result
     assert len(runner.calls) == 1

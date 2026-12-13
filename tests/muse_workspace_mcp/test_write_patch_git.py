@@ -53,15 +53,21 @@ def test_write_file_rejects_secrets_and_non_writable_workspace(writable_service,
     )
 
 
-def test_write_rate_limit_is_enforced(writable_service):
-    # The public limit is intentionally small enough to exercise in one test;
-    # a new service fixture gives this test an independent rate window.
+def test_write_rate_limit_is_enforced(writable_service, monkeypatch):
+    # Real worktree checks can take longer than one minute on a busy machine.
+    # Control only this service's rate clock, preserving every write and git check.
+    module = importlib.import_module(writable_service.__class__.__module__)
+    now = 100.0
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now))
     for index in range(60):
         invoke(writable_service, "write_file", path=f"rate-{index:02d}.txt", content="x")
+    now = 159.999
     assert_error_code(
         lambda: invoke(writable_service, "write_file", path="rate-over.txt", content="x"),
         "limit",
     )
+    now = 160.0
+    invoke(writable_service, "write_file", path="rate-after-window.txt", content="x")
 
 
 def test_workspace_file_count_limit_is_enforced(writable_service, writable_env, monkeypatch):

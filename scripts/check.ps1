@@ -1,7 +1,7 @@
 # Shared local verification output boundary (PowerShell 7).
 # Only -VerboseLog replays raw command output. The core owns verification.
 [CmdletBinding()]
-param([switch]$Plan, [switch]$Full, [switch]$VerboseLog)
+param([switch]$Plan, [switch]$Full, [string]$Only, [switch]$VerboseLog)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $core = Join-Path $PSScriptRoot 'check-core.ps1'

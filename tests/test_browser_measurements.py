@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import statistics
+import tempfile
 from types import SimpleNamespace
 import time
 import unittest
@@ -299,8 +300,8 @@ class FakeCaptureCDP:
     async def send(self, method, params=None):
         if method != "Page.captureScreenshot":
             raise AssertionError(f"unexpected CDP method: {method}")
-        self.starts.append(time.monotonic())
-        await asyncio.sleep(self.delay)
+        self.starts.append(self.clock())
+        await self.advance(self.delay)
         if self.responses:
             response = self.responses.pop(0)
             if isinstance(response, Exception):
@@ -339,6 +340,29 @@ class BrowserFrameScheduleTests(unittest.IsolatedAsyncioTestCase):
         self.image_data = output.getvalue()
 
     async def _run_fake_capture(self, cdp, *, interval_ms, max_frames, duration_ms):
+        # テスト対象は締切からの欠落判定。OS のスレッド再開遅延には依存させない。
+        now = 10.0
+        async def advance(seconds):
+            nonlocal now
+            now += seconds
+            await asyncio.sleep(0)
+
+        async def wait_tick(stop, seconds):
+            if not stop.is_set():
+                await advance(seconds)
+
+        cdp.clock = lambda: now
+        cdp.advance = advance
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        for field, replacement in (
+            ("time", SimpleNamespace(monotonic=cdp.clock)),
+            ("_wait_measurement_tick", wait_tick),
+            ("_measurement_output_directory", lambda *a: Path(scratch.name)),
+        ):
+            change = patch.object(browser_qa, field, replacement)
+            change.start()
+            self.addCleanup(change.stop)
         page = FakeCapturePage(cdp)
         session = {
             "attached": True,

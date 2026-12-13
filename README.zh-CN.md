@@ -34,7 +34,7 @@ Muse           ── HTTPS（Cloudflare Tunnel 等）─┘    桌面 / Git / A
 
 ## 通用准备
 
-需要 Windows 和 Python 3.10 及以上。
+需要 Windows、rustup（Rust 1.100.1）、MSVC 构建工具、CMake、PowerShell 7 和 Python 3.10 及以上。默认服务器采用 Rust、rmcp、Axum 和 Tokio。浏览器、桌面自动化和持久任务使用 Python 工作进程。
 
 ```powershell
 git clone https://github.com/ttttdiva/HomeMCPGateway

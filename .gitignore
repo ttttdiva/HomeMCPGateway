@@ -44,3 +44,5 @@ Desktop.ini
 /.worktrees/
 /logs/
 /docs/antigravity-cli-worker.md
+
+/target/

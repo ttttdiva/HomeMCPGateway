@@ -1,0 +1,14 @@
+# `pwsh scripts/check.ps1 -Full` が `cargo deny check advisories bans sources` で使う。
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

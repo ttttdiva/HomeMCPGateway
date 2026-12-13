@@ -22,6 +22,7 @@ Lean の警告をエラー扱いにし、未完成の証明や自前の公理等
 
 | 要求/仕様文書 | Lean モジュール・定理 | 対応する実装 | 実装側テスト | 前提・未検証範囲 |
 |---|---|---|---|---|
+| GW-1 一要求を実行し始めた後は、切断・失敗で再送しない | FormalSpecs.Dispatch.atMostOnce / afterDisconnect / bothReachable | apps/server/src/gateway.rs の invoke、worker.rs の serve | fastsh の partial_write_times_out_and_retires_connection、tests/verify_migration.py の切断・冪等照会 | 1 要求の振り分けが対象。外部プロセスやクライアント自身の再試行は対象外 |
 | 基盤の動作確認（製品要件ではない） | FormalSpecs.Smoke | なし | なし | サンプルのみ |
 
 ## 適用候補

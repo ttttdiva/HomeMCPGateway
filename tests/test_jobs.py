@@ -31,7 +31,17 @@ class JobTests(unittest.TestCase):
             end = time.monotonic() + 5
             while jobs.identity(state.get("worker_pid"), state.get("worker_create_time")) == "alive" and time.monotonic() < end:
                 time.sleep(.05)
-        self.temp.cleanup()
+        # Windows タスクが終了を通知した直後は作業ディレクトリの
+        # ハンドルがまだ閉じていないことがある。失敗は期限後に必ず伝える。
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                self.temp.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(.1)
 
     def start(self, code):
         job = jobs.job_start([sys.executable, "-u", "-c", code], cwd=self.runtime, runtime_dir=self.runtime)
@@ -161,6 +171,8 @@ class JobTests(unittest.TestCase):
                     / "x86_64-pc-windows-msvc" / "bin" / "codex.exe"), "exec"]
 
     def _windowsapps_dirs(self):
+        # Isolate the synthetic Codex job's automatic scratch in this fixture.
+        (Path(self.runtime) / ".git").mkdir()
         root = Path(self.runtime) / "windowsapps-fixture"
         alias_dir = root / "Users" / "qa" / "AppData" / "Local" / "Microsoft" / "WindowsApps"
         alias_dir.mkdir(parents=True)

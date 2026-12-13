@@ -13,7 +13,8 @@ from typing import Any
 def _git(path: str, *args: str, input_data: bytes | None = None, timeout: float = 60,
          check: bool = True) -> subprocess.CompletedProcess:
     result = subprocess.run(["git", "-C", str(Path(path).expanduser().resolve()), *args],
-                            input=input_data, capture_output=True, timeout=timeout)
+                            input=input_data, stdin=subprocess.DEVNULL if input_data is None else None,
+                            capture_output=True, timeout=timeout)
     if check and result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace").strip() or "Git command failed")
     return result

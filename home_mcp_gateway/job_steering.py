@@ -128,10 +128,6 @@ def admission_lock(directory: Path, timeout: float = 2.0) -> Iterator[None]:
     mailbox = _mailbox(directory)
     mailbox.mkdir(parents=True, exist_ok=True)
     with (mailbox / "admission.lock").open("a+b") as stream:
-        stream.seek(0, 2)
-        if not stream.tell():
-            stream.write(b"\0")
-            stream.flush()
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -148,6 +144,12 @@ def admission_lock(directory: Path, timeout: float = 2.0) -> Iterator[None]:
                     raise TimeoutError("steer_mailbox_busy")
                 time.sleep(.01)
         try:
+            # Win32 can lock a byte past EOF. Initialize only under the lock,
+            # otherwise a concurrent first writer may hit a sharing violation.
+            stream.seek(0, 2)
+            if not stream.tell():
+                stream.write(b"\0")
+                stream.flush()
             yield
         finally:
             stream.seek(0)

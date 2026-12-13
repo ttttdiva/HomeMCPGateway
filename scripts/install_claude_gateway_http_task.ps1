@@ -23,10 +23,12 @@ foreach ($p in @($Python,$Entry,$Init,$Launcher,$PowerShell)) {
 & $Python $Init --state-root $StateRoot
 if ($LASTEXITCODE -ne 0) { throw 'Claude MCP credential initialization failed.' }
 
+. (Join-Path $PSScriptRoot 'native_listener.ps1')
 function Get-ClaudeMcpListenerPid {
     $listener = Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort 8766 -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return $null }
     $process = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"
+    if ((Test-NativeGatewayListener $process $Root http 8766) -and $process.CommandLine -match '\s--prefix /claude-mcp(?:\s|$)') { return [int]$listener.OwningProcess }
     if (-not $process -or $process.Name -ne 'python.exe' -or
         ([string]$process.CommandLine).IndexOf($Entry, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or
         ([string]$process.CommandLine).IndexOf('--prefix /claude-mcp', [StringComparison]::OrdinalIgnoreCase) -lt 0) {

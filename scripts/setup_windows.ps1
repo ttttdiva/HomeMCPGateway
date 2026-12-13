@@ -21,10 +21,14 @@ if ($RunTests) { $Package = '.[dev]' }
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
 & $Python -c "import mcp, uvicorn, httpx, dotenv; from home_mcp_gateway.server import mcp as gateway; print('Gateway dependencies and tool registry: OK')"
 if ($LASTEXITCODE -ne 0) { throw "Gateway import check failed." }
+& cargo build --release --locked
+if ($LASTEXITCODE -ne 0) { throw "Rust release build failed." }
 if ($RunTests) {
     & $Python -m pytest -q --basetemp .local/tmp/setup-windows-pytest
     if ($LASTEXITCODE -ne 0) { throw "Gateway tests failed (exit $LASTEXITCODE)." }
 }
+& $Python -B scripts/native_runtime.py rust
+if ($LASTEXITCODE -ne 0) { throw "Rust runtime activation failed." }
 Write-Host ""
 Write-Host "Setup complete."
 Write-Host "MCP command: `"$Python`" `"$PSScriptRoot\gateway_stdio.py`""

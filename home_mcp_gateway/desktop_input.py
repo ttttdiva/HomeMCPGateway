@@ -5,14 +5,57 @@ physical pixels on the virtual desktop, including monitors left of the primary.
 """
 from __future__ import annotations
 
+import asyncio
+from contextvars import ContextVar
 import ctypes as c
 from ctypes import wintypes as w
 import math
+from threading import Event
 import time
 
 U32 = c.c_uint32
 I32 = c.c_int32
 U16 = c.c_uint16
+
+# asyncio.to_thread は呼び出しごとのコンテキストを同期処理へ渡す。
+# UIA や他の要求が同じスレッドを再利用しても停止要求を共有しない。
+_cancel: ContextVar[Event | None] = ContextVar("desktop_input_cancel", default=None)
+
+
+async def run_cancellable(fn, /, **kwargs):
+    """入力処理を協調停止し、マウス・修飾キー解放後にキャンセルを伝える。"""
+    stop = Event()
+    token = _cancel.set(stop)
+    try:
+        work = asyncio.create_task(asyncio.to_thread(fn, **kwargs))
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:
+            stop.set()
+            # 明示キャンセルに続いて EOF でも取り消される場合がある。
+            cleanup = asyncio.gather(work, return_exceptions=True)
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    continue
+            raise
+    finally:
+        _cancel.reset(token)
+
+
+def _checkpoint() -> None:
+    stop = _cancel.get()
+    if stop is not None and stop.is_set():
+        raise asyncio.CancelledError
+
+
+def _wait(seconds: float) -> None:
+    stop = _cancel.get()
+    if stop is None:
+        time.sleep(seconds)
+    elif stop.wait(seconds):
+        raise asyncio.CancelledError
 
 
 class MOUSEINPUT(c.Structure):
@@ -67,6 +110,8 @@ MODIFIER_VKS = {0xA0: "shift", 0xA1: "rshift", 0xA2: "ctrl", 0xA3: "rctrl", 0xA4
 
 
 def configure(user):
+    # desktop_act がデスクトップロックを取得する前に取り消された場合。
+    _checkpoint()
     for name, args, result in (
         ("SendInput", [U32, c.POINTER(INPUT), c.c_int], U32),
         ("GetKeyboardLayout", [U32], c.c_void_p),
@@ -223,13 +268,14 @@ def chord_inputs(user, keys: list[str], layout) -> list[INPUT]:
 
 
 def activate(user, hwnd: int, restore_only: bool = False) -> None:
+    _checkpoint()
     if not user.IsWindow(hwnd):
         raise ValueError(f"Window HWND {hwnd} no longer exists")
     if user.IsIconic(hwnd):
         user.ShowWindow(hwnd, 9)  # SW_RESTORE
         deadline = time.monotonic() + 2
         while user.IsIconic(hwnd) and time.monotonic() < deadline:
-            time.sleep(.02)
+            _wait(.02)
         if user.IsIconic(hwnd):
             raise RuntimeError(f"Could not restore minimized HWND {hwnd}")
     if restore_only or user.GetForegroundWindow() == hwnd:
@@ -253,7 +299,7 @@ def activate(user, hwnd: int, restore_only: bool = False) -> None:
                 user.AttachThreadInput(current, thread, False)
     deadline = time.monotonic() + 1
     while user.GetForegroundWindow() != hwnd and time.monotonic() < deadline:
-        time.sleep(.02)
+        _wait(.02)
     if user.GetForegroundWindow() != hwnd:
         raise RuntimeError(f"Windows denied foreground activation of HWND {hwnd}; input was not sent. Check foreground-lock or UIPI restrictions.")
 
@@ -296,8 +342,10 @@ def perform(user, action: str, *, hwnd: int | None = None, x=None, y=None,
     mod_downs, mod_ups = modifier_events(user, modifiers, layout)
     count = 0
 
-    def emit(events):
+    def emit(events, *, release=False):
         nonlocal count
+        if not release:
+            _checkpoint()
         count += send(user, events, hwnd)
 
     def positioned(px, py):
@@ -324,7 +372,7 @@ def perform(user, action: str, *, hwnd: int | None = None, x=None, y=None,
                 raise ValueError("press_key requires keys, e.g. ['Enter'] or ['Down', 'Down', 'Enter']")
             for index, events in enumerate(sequence):
                 if index:
-                    time.sleep(SETTLE_SEC)
+                    _wait(SETTLE_SEC)
                 emit(events)
         elif action == "move":
             move_to(x, y)
@@ -339,22 +387,22 @@ def perform(user, action: str, *, hwnd: int | None = None, x=None, y=None,
             if None in (x, y, end_x, end_y):
                 raise ValueError("drag requires x, y, end_x and end_y")
             move_to(x, y)
-            time.sleep(SETTLE_SEC)
+            _wait(SETTLE_SEC)
             down, up = BUTTONS[button]
             emit([mouse(down)])
             try:
-                time.sleep(SETTLE_SEC)
+                _wait(SETTLE_SEC)
                 steps = max(2, min(240, round(duration_ms / 16)))
                 for step in range(1, steps + 1):
-                    time.sleep(duration_ms / 1000 / steps)
+                    _wait(duration_ms / 1000 / steps)
                     move_to(round(x + (end_x - x) * step / steps), round(y + (end_y - y) * step / steps))
-                time.sleep(SETTLE_SEC)
+                _wait(SETTLE_SEC)
             finally:
-                emit([mouse(up)])
+                emit([mouse(up)], release=True)
         elif action == "scroll":
             if x is not None or y is not None:
                 move_to(x, y)
-                time.sleep(SETTLE_SEC)
+                _wait(SETTLE_SEC)
             if not delta_x and not delta_y:
                 raise ValueError("scroll requires delta_y (positive up) or delta_x (positive right); 120 is one wheel notch")
             if delta_y:
@@ -366,13 +414,14 @@ def perform(user, action: str, *, hwnd: int | None = None, x=None, y=None,
 
     if mod_downs:
         emit(mod_downs)
-        time.sleep(SETTLE_SEC)
     try:
+        if mod_downs:
+            _wait(SETTLE_SEC)
         run()
     finally:
         # Never leave Ctrl/Shift/Alt logically held, even if the action failed.
         if mod_downs:
-            emit(mod_ups)
+            emit(mod_ups, release=True)
     point = w.POINT()
     cursor = {"x": point.x, "y": point.y} if user.GetCursorPos(c.byref(point)) else None
     return dict(backend="SendInput", events_inserted=count, cursor=cursor,
