@@ -37,6 +37,17 @@ development only; the default never searches another application or PATH.
   in the background. Keep the existing Playwright/browser broker for web
   content; explicit legacy physical input covers unsupported controls.
 
+## Window capture
+
+Gateway window observations prefer the separate Windows Graphics Capture worker
+and fall back to PrintWindow in automatic mode. The native frame wait is 3
+seconds; the default total worker budget also reserves 5 seconds for process
+startup, imports, teardown, PNG encoding and IPC. Worker containment and explicit
+shorter caller timeouts are unchanged. Inspect `capture_attempts` before acting:
+PrintWindow can fail to represent GPU-rendered content. Windows integrity-level
+and foreground restrictions still apply to input; do not silently replay an
+uncertain action or elevate the Gateway to work around them.
+
 ## Smoke test
 
 Run the deterministic adapter tests before deploying. The integration was

@@ -119,7 +119,6 @@ class _SharedEdgeConnection:
         self.browser: Any = None
         self.context: Any = None
         self.browser_version = ""
-        self.failure_code: str | None = None
         self.session_ids: set[str] = set()
 
 
@@ -145,23 +144,28 @@ def _browser_is_connected(browser: Any) -> bool:
         return False
 
 
-def _is_retryable_broker_state(code: str) -> bool:
-    # Broker responses only query its latched state. Retrying this control-plane
-    # lookup cannot create another CDP attempt; the broker requires an explicit
-    # reset before it can retry a failed Edge connection. Keep local Playwright
-    # client failures sticky so a broken client does not spin up repeatedly.
-    return (
-        code.startswith("edge_broker_")
-        and not code.startswith("edge_broker_client_")
-        and code != "edge_broker_default_context_unavailable"
-    )
-
-
 async def _connect_gateway_client(state: _SharedEdgeConnection, timeout_sec: float) -> None:
     """Connect to the long-lived local broker using Playwright protocol only."""
     from playwright.async_api import async_playwright
 
     from .edge_cdp_broker import get_browser_endpoint
+
+    # A broker restart can disconnect this local client. Drop the stale
+    # Playwright transport before the next explicit attach; never reuse its
+    # old pages or start another direct CDP connection to Edge.
+    old_browser, old_driver = state.browser, state.driver
+    state.browser = state.driver = state.context = None
+    state.browser_version = ""
+    if old_browser is not None:
+        try:
+            await old_browser.close()
+        except Exception:
+            pass
+    if old_driver is not None:
+        try:
+            await old_driver.stop()
+        except Exception:
+            pass
 
     driver = None
     browser = None
@@ -223,8 +227,6 @@ async def _ensure_shared_edge_connection(timeout_sec: float) -> tuple[_SharedEdg
     async with state.lock:
         if _browser_is_connected(state.browser):
             return state, True
-        if state.failure_code:
-            raise RuntimeError(state.failure_code) from None
         task = state.connect_task
         if task is None:
             task = asyncio.create_task(_connect_gateway_client(state, timeout_sec))
@@ -243,16 +245,15 @@ async def _ensure_shared_edge_connection(timeout_sec: float) -> tuple[_SharedEdg
         async with state.lock:
             if state.connect_task is task and task.done():
                 state.connect_task = None
-                if not _is_retryable_broker_state(code):
-                    state.failure_code = code if re.fullmatch(r"edge_broker_[a-z0-9_]{1,64}", code) else "edge_broker_client_connect_failed"
+                # A later explicit attach may recover after a broker restart.
+                # Do not latch local client errors for the life of the MCP process.
         raise RuntimeError(code if re.fullmatch(r"edge_broker_[a-z0-9_]{1,64}", code) else "edge_broker_client_connect_failed") from None
 
     async with state.lock:
         if state.connect_task is task:
             state.connect_task = None
         if not _browser_is_connected(state.browser):
-            state.failure_code = "edge_broker_client_disconnected"
-            raise RuntimeError(state.failure_code) from None
+            raise RuntimeError("edge_broker_client_disconnected") from None
     return state, False
 
 
@@ -2823,7 +2824,6 @@ async def _shutdown_shared_edge_client(state: _SharedEdgeConnection) -> None:
         state.driver = None
         state.context = None
         state.browser_version = ""
-        state.failure_code = None
         state.session_ids.clear()
     if task is not None and not task.done():
         task.cancel()

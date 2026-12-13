@@ -20,6 +20,22 @@ def bounds(left, top, width, height):
                 width=width, height=height)
 
 
+class WgcBudgetTests(unittest.TestCase):
+    def test_default_gateway_budget_covers_frame_wait_and_worker_overhead(self):
+        from home_mcp_gateway import desktop_capture as capture
+        with patch.object(capture, "_run") as worker:
+            d._wgc_frame(123, 456)
+            self.assertEqual(worker.call_args.args[3], capture.WORKER_TIMEOUT_SEC)
+            self.assertGreaterEqual(capture.WORKER_TIMEOUT_SEC - capture.FRAME_WAIT_TIMEOUT_SEC, 5.0)
+            self.assertLessEqual(capture.WORKER_TIMEOUT_SEC, 30)
+
+    def test_explicit_worker_timeout_is_preserved(self):
+        from home_mcp_gateway import desktop_capture as capture
+        with patch.object(capture, "_run") as worker:
+            d._wgc_frame(123, 456, timeout=1.5)
+            self.assertEqual(worker.call_args.args[3], 1.5)
+
+
 class DesktopCaptureBoundaryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stack = ExitStack()

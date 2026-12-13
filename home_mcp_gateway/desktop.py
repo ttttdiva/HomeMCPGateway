@@ -226,9 +226,11 @@ def _uniform(picture: Image.Image) -> bool:
     return all(low == high for low, high in picture.convert("RGB").getextrema())
 
 
-def _wgc_frame(hwnd: int, expected_pid: int, timeout: float = 3.0) -> Image.Image:
+def _wgc_frame(hwnd: int, expected_pid: int, timeout: float | None = None) -> Image.Image:
     """Capture in a disposable process so native faults cannot terminate the Gateway."""
     from . import desktop_capture
+    if timeout is None:
+        return desktop_capture.request(hwnd, expected_pid)
     return desktop_capture.request(hwnd, expected_pid, timeout)
 
 

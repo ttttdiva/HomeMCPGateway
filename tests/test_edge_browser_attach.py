@@ -734,6 +734,51 @@ class ExistingEdgeAttachTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.chromium.connect_args, [])
         self.assertEqual(len(self.chromium.protocol_connect_args), 1)
 
+    async def test_client_connect_failure_recovers_on_next_explicit_attach(self):
+        self.chromium.error = RuntimeError("transport closed")
+        with self.assertRaisesRegex(RuntimeError, "edge_broker_client_connect_failed"):
+            await browser_qa.browser_attach_edge()
+        self.assertEqual(self.driver.stop_calls, 1)
+        self.chromium.error = None
+        attached = await browser_qa.browser_attach_edge()
+        self.assertEqual(attached["mode"], "attached")
+        self.assertEqual(len(self.chromium.protocol_connect_args), 2)
+        self.assertEqual(self.chromium.connect_args, [])
+        self.assertEqual(self.chromium.launch_calls, 0)
+
+    async def test_disconnected_client_recovers_without_rebinding_old_session(self):
+        first = await browser_qa.browser_attach_edge()
+        old_driver = self.driver
+        old_browser = self.browser
+        old_browser.connected = False
+        replacement = FakeBrowser(FakeContext([FakePage("replacement")]))
+        self.chromium.browser = replacement
+        second = await browser_qa.browser_attach_edge()
+        self.assertEqual(old_driver.stop_calls, 1)
+        self.assertEqual(old_browser.close_calls, 1)
+        self.assertFalse(second["shared_connection_reused"])
+        self.assertIs(browser_qa._SESSIONS[first["session_id"]]["browser"], old_browser)
+        self.assertIs(browser_qa._SESSIONS[second["session_id"]]["browser"], replacement)
+        self.assertEqual(self.chromium.connect_args, [])
+        self.assertEqual(self.chromium.launch_calls, 0)
+
+    async def test_immediately_disconnected_client_does_not_latch_failure(self):
+        original_connect = self.chromium.connect
+        async def disconnected_connect(endpoint, **kwargs):
+            browser = await original_connect(endpoint, **kwargs)
+            browser.connected = False
+            return browser
+
+        with patch.object(self.chromium, "connect", side_effect=disconnected_connect):
+            with self.assertRaisesRegex(RuntimeError, "edge_broker_client_disconnected"):
+                await browser_qa.browser_attach_edge()
+        old_driver = self.driver
+        attached = await browser_qa.browser_attach_edge()
+        self.assertEqual(attached["mode"], "attached")
+        self.assertEqual(old_driver.stop_calls, 1)
+        self.assertEqual(len(self.chromium.protocol_connect_args), 2)
+        self.assertEqual(self.chromium.connect_args, [])
+
     async def test_attached_tool_errors_hide_endpoint_details(self):
         attached = await browser_qa.browser_attach_edge()
         sid = attached["session_id"]

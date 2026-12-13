@@ -18,6 +18,10 @@ MAX_PNG = 16 * 1024 * 1024
 MAX_OUTPUT = (MAX_PNG * 4 // 3) + 4096
 MAX_SIDE = 8192
 MAX_PIXELS = 16_777_216
+# The parent budget includes Python startup/imports, the native frame wait,
+# shutdown, PNG encoding and IPC. It must exceed the frame wait itself.
+FRAME_WAIT_TIMEOUT_SEC = 3.0
+WORKER_TIMEOUT_SEC = FRAME_WAIT_TIMEOUT_SEC + 5.0
 
 
 def _valid_target(hwnd, pid):
@@ -46,7 +50,7 @@ def _check_png(raw):
     raise ValueError("missing PNG end")
 
 
-def request(hwnd: int, expected_pid: int, timeout: float = 3.0) -> Image.Image:
+def request(hwnd: int, expected_pid: int, timeout: float = WORKER_TIMEOUT_SEC) -> Image.Image:
     if not _valid_target(hwnd, expected_pid) or not 0 < timeout <= 30:
         raise ValueError("invalid WGC worker request")
     return _run([sys.executable, "-B", str(Path(__file__).resolve()), str(hwnd), str(expected_pid)],
@@ -228,7 +232,7 @@ def _worker(hwnd, pid):
 
     control = capture.start_free_threaded()
     try:
-        if not done.wait(3.0):
+        if not done.wait(FRAME_WAIT_TIMEOUT_SEC):
             raise RuntimeError("no frame")
     finally:
         control.stop()
